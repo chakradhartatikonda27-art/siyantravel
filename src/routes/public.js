@@ -1,0 +1,239 @@
+import { withTransaction, getDb } from '../../db/database.js';
+import { addDays, fd, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY, waAutoDb } from '../helpers.js';
+import { loadPackages } from './bootstrap.js';
+
+export function registerPublicRoutes(router) {
+  router.add('POST', '/api/public/enquiries', async (req, res) => {
+    const body = await readBody(req);
+    const name = String(body.name || '').trim();
+    const phone = String(body.phone || '').trim();
+    const email = String(body.email || '').trim();
+    const pkg = String(body.pkg || '').trim();
+    const pax = Number(body.pax || 0);
+    const date = String(body.date || '').trim() || addDays(TODAY, 30);
+    const msg = String(body.msg || '').trim();
+
+    if (!name) throw new HttpError(400, 'Please fill in your name.');
+    if (phone.replace(/\D/g, '').length < 10) throw new HttpError(400, 'Enter a 10-digit mobile number.');
+    if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new HttpError(400, 'This email does not look right.');
+    if (!(pax > 0)) throw new HttpError(400, 'Enter at least 1 traveller.');
+
+    const result = withTransaction((db) => {
+      const p = db.prepare('SELECT id, name, dest, price FROM packages WHERE id = ?').get(pkg);
+      if (!p) throw new HttpError(404, 'Package not found');
+      const budget = Number(body.budget) || p.price * pax;
+      const id = nextTableId(db, 'leads', 'id', 'L', 1);
+      db.prepare(
+        `INSERT INTO leads (id, name, phone, email, pkg_id, travel_date, pax, budget, source, owner, status, follow_up, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Website', 'Kiran', 'New', ?, ?)`
+      ).run(id, name, phone, email, p.id, date, pax, budget, TODAY, TODAY);
+
+      const noteText = 'Enquiry from the website' + (msg ? ': ' + msg : '');
+      db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(id, 'Just now', noteText);
+
+      waAutoDb(
+        db,
+        name,
+        `Hi ${name.split(' ')[0]}, thank you for your enquiry about ${p.name} for ${pax} traveller${pax > 1 ? 's' : ''}. Our planner will call you shortly. Reference: ${id}.`
+      );
+      logActivity(db, `Website enquiry from ${name} for ${p.dest}`, 'globe');
+
+      return {
+        id,
+        name,
+        phone,
+        email,
+        pkg: p.id,
+        date,
+        pax,
+        budget,
+        source: 'Website',
+        owner: 'Kiran',
+        status: 'New',
+        follow: TODAY,
+        created: TODAY,
+        notes: [{ d: 'Just now', t: noteText }],
+      };
+    });
+
+    json(res, 201, { lead: result });
+  });
+
+  router.add('POST', '/api/public/appointments', async (req, res) => {
+    const body = await readBody(req);
+    const name = String(body.name || '').trim();
+    const phone = String(body.phone || '').trim();
+    const email = String(body.email || '').trim();
+    const date = String(body.date || '').trim();
+    const time = String(body.time || '').trim();
+    const mode = String(body.mode || '').trim();
+    const topic = String(body.topic || '').trim();
+
+    if (!name) throw new HttpError(400, 'Please fill in your name.');
+    if (phone.replace(/\D/g, '').length < 10) throw new HttpError(400, 'Enter a 10-digit mobile number.');
+    if (!date || !time || !mode) throw new HttpError(400, 'Date, time and mode are required.');
+
+    const appt = withTransaction((db) => {
+      const id = nextTableId(db, 'appointments', 'id', 'A', 1);
+      db.prepare(
+        `INSERT INTO appointments (id, name, phone, email, date, time, mode, topic, status, src)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Requested', 'Website')`
+      ).run(id, name, phone, email, date, time, mode, topic);
+
+      waAutoDb(
+        db,
+        name,
+        `Hi ${name.split(' ')[0]}, we have received your appointment request for ${fd(date)} at ${time} (${mode.toLowerCase()}). We will confirm shortly.`
+      );
+      logActivity(db, `Appointment request from ${name} for ${fd(date)}, ${time}`, 'calendar-clock');
+
+      return { id, name, phone, email, date, time, mode, topic, status: 'Requested', src: 'Website' };
+    });
+
+    json(res, 201, { appointment: appt });
+  });
+
+  router.add('GET', '/api/public/quotations/:id', (_req, res, { params }) => {
+    const qid = String(params.id || '').toUpperCase();
+    const out = withTransaction((db) => {
+      const q = db.prepare('SELECT * FROM quotations WHERE upper(id) = ?').get(qid);
+      if (!q) throw new HttpError(404, 'Quotation not found');
+      if (q.status === 'Sent') {
+        db.prepare("UPDATE quotations SET status = 'Viewed' WHERE id = ?").run(q.id);
+        logActivity(db, `Quotation ${q.id} viewed by ${q.name}`, 'eye');
+        q.status = 'Viewed';
+      }
+      const pkg = loadPackages(db).find((p) => p.id === q.pkg_id);
+      const settings = db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get();
+      return {
+        settings,
+        pkg,
+        quote: {
+          id: q.id,
+          name: q.name,
+          phone: q.phone,
+          pkg: q.pkg_id,
+          pax: q.pax,
+          date: q.travel_date,
+          add: JSON.parse(q.add_json || '{}'),
+          disc: q.disc,
+          gst: q.gst,
+          terms: q.terms,
+          total: q.total,
+          status: q.status,
+          v: q.version,
+          d: q.created_at,
+          done: !!q.done,
+        },
+      };
+    });
+    json(res, 200, out);
+  });
+
+  router.add('POST', '/api/public/quotations/:id/accept', (_req, res, { params }) => {
+    const qid = String(params.id || '').toUpperCase();
+    const out = withTransaction((db) => {
+      const q = db.prepare('SELECT * FROM quotations WHERE upper(id) = ?').get(qid);
+      if (!q) throw new HttpError(404, 'Quotation not found');
+      if (q.done) {
+        const existingBk = db
+          .prepare('SELECT b.id FROM bookings b JOIN customers c ON c.id = b.cust_id WHERE c.name = ? AND b.pkg_id = ? ORDER BY b.rowid DESC LIMIT 1')
+          .get(q.name, q.pkg_id);
+        return { alreadyAccepted: true, bookingId: existingBk?.id || '' };
+      }
+
+      let cust = db.prepare('SELECT * FROM customers WHERE name = ? LIMIT 1').get(q.name);
+      if (!cust) {
+        const cid = nextTableId(db, 'customers', 'id', 'C', 1);
+        db.prepare('INSERT INTO customers (id, name, phone, email, city, prefs) VALUES (?, ?, ?, ?, ?, ?)').run(
+          cid, q.name, q.phone || '', '', '', ''
+        );
+        db.prepare('INSERT INTO customer_travellers (customer_id, name, relation, verified) VALUES (?, ?, ?, 0)').run(
+          cid, q.name, 'Self'
+        );
+        db.prepare('INSERT INTO customer_docs (customer_id, doc_name, received) VALUES (?, ?, 0)').run(cid, 'Aadhaar card');
+        cust = { id: cid };
+      }
+
+      const deps = db
+        .prepare('SELECT * FROM departures WHERE pkg_id = ? AND start_date > ? ORDER BY start_date ASC')
+        .all(q.pkg_id, TODAY);
+      let matchedDepId = null;
+      for (const d of deps) {
+        const bookedSeats = db
+          .prepare("SELECT COALESCE(SUM(pax), 0) AS s FROM bookings WHERE dep_id = ? AND status != 'Cancelled'")
+          .get(d.id).s;
+        if (bookedSeats + q.pax <= d.capacity) {
+          matchedDepId = d.id;
+          break;
+        }
+      }
+
+      const bid = nextTableId(db, 'bookings', 'id', 'BK-', 1031);
+      db.prepare(
+        `INSERT INTO bookings (id, cust_id, pkg_id, dep_id, travel_date, pax, total, booked_at, status, refund)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', 0)`
+      ).run(bid, cust.id, q.pkg_id, matchedDepId, q.travel_date, q.pax, q.total, TODAY);
+
+      db.prepare("UPDATE quotations SET status = 'Accepted', done = 1 WHERE id = ?").run(q.id);
+      db.prepare("UPDATE leads SET status = 'Converted' WHERE name = ?").run(q.name);
+      waAutoDb(db, q.name, `Hi ${q.name.split(' ')[0]}, thank you for accepting quotation ${q.id}! Your booking ${bid} is confirmed.`);
+      logActivity(db, `Quotation ${q.id} accepted online → Booking ${bid}`, 'check');
+      logAudit(db, q.name, `Accepted quotation ${q.id} online`, bid);
+
+      return { alreadyAccepted: false, bookingId: bid, status: 'Accepted' };
+    });
+    json(res, 200, out);
+  });
+
+  router.add('GET', '/api/public/itineraries/:id', (_req, res, { params }) => {
+    const pid = String(params.id || '').toUpperCase();
+    const db = getDb();
+    const pkg = loadPackages(db).find((p) => p.id.toUpperCase() === pid);
+    if (!pkg) throw new HttpError(404, 'Itinerary not found');
+    const settings = db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get();
+    json(res, 200, { settings, pkg });
+  });
+
+  router.add('POST', '/api/public/track', async (req, res) => {
+    const b = await readBody(req);
+    const bkId = String(b.bookingId || '').trim().toUpperCase();
+    const phoneDigits = String(b.phone || '').replace(/\D/g, '');
+    if (!bkId || phoneDigits.length < 4) {
+      throw new HttpError(400, 'Enter your Booking ID (e.g. BK-1041) and at least the last 4 digits of your phone number.');
+    }
+    const db = getDb();
+    const bk = db.prepare('SELECT * FROM bookings WHERE upper(id) = ?').get(bkId);
+    if (!bk) throw new HttpError(404, 'Booking not found');
+    const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(bk.cust_id);
+    const custDigits = String(cust?.phone || '').replace(/\D/g, '');
+    if (!custDigits.endsWith(phoneDigits) && custDigits !== phoneDigits) {
+      throw new HttpError(403, 'Phone number does not match that booking.');
+    }
+    const pkg = loadPackages(db).find((p) => p.id === bk.pkg_id);
+    const dep = bk.dep_id ? db.prepare('SELECT * FROM departures WHERE id = ?').get(bk.dep_id) : null;
+    const pays = db
+      .prepare('SELECT receipt_no AS r, pay_date AS d, amount AS a, mode AS m FROM booking_payments WHERE booking_id = ? ORDER BY pay_date ASC')
+      .all(bk.id);
+    const allocs = db
+      .prepare('SELECT traveller_name AS traveller, room_no AS room, seat_no AS seat, meal_pref AS meal FROM booking_allocations WHERE booking_id = ?')
+      .all(bk.id);
+    const settings = db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get();
+
+    json(res, 200, {
+      settings,
+      booking: {
+        id: bk.id,
+        status: bk.status,
+        pax: bk.pax,
+        total: bk.total,
+        start: dep ? dep.start_date : bk.travel_date,
+        coordinator: dep ? dep.coordinator : 'Kiran',
+        pays,
+        allocs,
+      },
+      customer: { name: cust.name, phone: cust.phone },
+      pkg,
+    });
+  });
+}

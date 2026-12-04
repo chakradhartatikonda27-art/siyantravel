@@ -1,0 +1,54 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DB_PATH = process.env.YATRALANE_DB || path.join(__dirname, 'yatralane.db');
+const SCHEMA_PATH = path.join(__dirname, 'schema.sql');
+
+let _db = null;
+
+export function getDb() {
+  if (_db) return _db;
+  _db = new DatabaseSync(DB_PATH);
+  _db.exec('PRAGMA journal_mode = WAL;');
+  _db.exec('PRAGMA foreign_keys = ON;');
+  const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
+  _db.exec(schema);
+  // Safe migrations for existing databases
+  const pkgCols = _db.prepare("PRAGMA table_info('packages')").all();
+  if (!pkgCols.some((c) => c.name === 'image_url')) {
+    _db.exec("ALTER TABLE packages ADD COLUMN image_url TEXT NOT NULL DEFAULT '';");
+  }
+  const docCols = _db.prepare("PRAGMA table_info('customer_docs')").all();
+  if (!docCols.some((c) => c.name === 'file_path')) {
+    _db.exec("ALTER TABLE customer_docs ADD COLUMN file_path TEXT NOT NULL DEFAULT '';");
+    _db.exec("ALTER TABLE customer_docs ADD COLUMN file_name TEXT NOT NULL DEFAULT '';");
+    _db.exec("ALTER TABLE customer_docs ADD COLUMN mime_type TEXT NOT NULL DEFAULT '';");
+    _db.exec("ALTER TABLE customer_docs ADD COLUMN expiry_date TEXT NOT NULL DEFAULT '';");
+  }
+  return _db;
+}
+
+export function withTransaction(fn) {
+  const db = getDb();
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const result = fn(db);
+    db.exec('COMMIT;');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch (_) {}
+    throw err;
+  }
+}
+
+export function closeDb() {
+  if (_db) {
+    _db.close();
+    _db = null;
+  }
+}

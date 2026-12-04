@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yatralane Travel CRM</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app" id="app">
+<aside class="side" id="side"><div class="brand"><span class="logo"><i data-lucide="compass"></i></span><b>Yatralane</b></div><nav class="nav" id="nav" aria-label="Main"></nav>
+<div class="sfoot"><div class="nav" style="padding:0"><a href="#workspace" data-r="workspace"><i data-lucide="settings"></i><span>Settings</span></a></div><div class="who" id="who"></div></div></aside>
+<div class="scrim" data-act="nav"></div>
+<div class="right">
+<header class="top">
+<button class="btn icon show-m" data-act="nav" aria-label="Open menu"><i data-lucide="menu"></i></button>
+<button class="btn icon hide-m" data-act="collapse" aria-label="Collapse sidebar"><i data-lucide="panel-left"></i></button>
+<div class="crumb" id="crumb"></div>
+<div class="gs"><i data-lucide="search" class="gsi"></i><input class="inp" id="gs" placeholder="Search customers, leads, bookings, packages" autocomplete="off" aria-label="Search everything"><div class="menu" id="gsr"></div></div>
+<div id="fly"><span></span></div>
+<button class="btn hide-m" data-act="site"><i data-lucide="globe"></i>Website</button>
+<div class="rel"><button class="btn pri" data-act="menu" data-id="qc"><i data-lucide="plus"></i><span class="hide-m">Create</span></button><div class="menu rt" id="qc"></div></div>
+<div class="rel"><button class="btn icon" data-act="menu" data-id="nt" aria-label="Alerts"><i data-lucide="bell"></i><span class="dot" id="ntd"></span></button><div class="menu rt wide" id="nt"></div></div>
+<button class="btn icon" data-act="theme" id="thb" aria-label="Switch light or dark theme"><i data-lucide="moon"></i></button>
+<button class="btn icon hide-m" data-act="help" aria-label="Help"><i data-lucide="circle-help"></i></button>
+</header>
+<main class="main" id="main"><div class="wrap"><div class="sk" style="height:60px"></div><div class="sk" style="height:220px"></div></div></main>
+</div></div>
+<nav class="bnav" id="bnav" aria-label="Quick"></nav>
+<div id="login"></div><div id="site"></div><div id="drawer"></div><div id="modal"></div><div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="https://unpkg.com/lucide@0.454.0/dist/umd/lucide.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

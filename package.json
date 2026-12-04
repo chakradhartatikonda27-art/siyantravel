@@ -1,0 +1,15 @@
+{
+  "name": "yatralane-travel-crm",
+  "version": "1.0.0",
+  "description": "Full-stack Yatralane Travel CRM with Node.js HTTP API, SQLite database, RBAC authentication, and customer website",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node db/seed.js",
+    "test": "node tests/api.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
