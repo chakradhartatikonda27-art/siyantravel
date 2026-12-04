@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = process.env.YATRALANE_DB || path.join(__dirname, 'yatralane.db');
+const DB_PATH = process.env.YATRALANE_DB || (process.env.VERCEL ? '/tmp/yatralane.db' : path.join(__dirname, 'yatralane.db'));
 const SCHEMA_PATH = path.join(__dirname, 'schema.sql');
 
 let _db = null;

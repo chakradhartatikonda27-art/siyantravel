@@ -4,3 +4,4 @@ db/*.db-wal
 uploads/
 node_modules/
 .DS_Store
+.vercel/

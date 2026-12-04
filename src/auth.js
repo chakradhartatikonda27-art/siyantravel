@@ -16,10 +16,20 @@ export function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(derived, storedBuf);
 }
 
+const SESSION_SECRET = process.env.SESSION_SECRET || 'yatralane-crm-session-secret-v1';
+
+function signPayload(payloadB64) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
+}
+
 export function createSession(userId) {
   const db = getDb();
-  const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  const payloadB64 = Buffer.from(
+    JSON.stringify({ uid: userId, exp, n: crypto.randomBytes(12).toString('hex') })
+  ).toString('base64url');
+  const token = `${payloadB64}.${signPayload(payloadB64)}`;
+  const expiresAt = new Date(exp).toISOString();
   db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, userId, expiresAt);
   return { token, expiresAt };
 }
@@ -56,7 +66,39 @@ export function getSessionUser(req) {
        WHERE s.token = ?`
     )
     .get(token);
-  if (!row) return null;
+  if (!row) {
+    if (!process.env.VERCEL || !token.includes('.')) return null;
+    const [payloadB64, sig] = token.split('.');
+    const expected = signPayload(payloadB64);
+    const sigBuf = Buffer.from(sig || '');
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    } catch {
+      return null;
+    }
+    if (!parsed?.uid || !parsed?.exp || parsed.exp <= Date.now()) return null;
+    const userRow = db
+      .prepare('SELECT id, name, role, icon, email, branch, access_json, description, status FROM users WHERE id = ?')
+      .get(parsed.uid);
+    if (!userRow || userRow.status !== 'Active') return null;
+    return {
+      id: userRow.id,
+      n: userRow.name,
+      name: userRow.name,
+      role: userRow.role,
+      i: userRow.icon,
+      icon: userRow.icon,
+      e: userRow.email,
+      email: userRow.email,
+      branch: userRow.branch,
+      acc: JSON.parse(userRow.access_json),
+      d: userRow.description,
+      status: userRow.status,
+    };
+  }
   if (new Date(row.expires_at).getTime() <= Date.now()) {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     return null;

@@ -1,0 +1,6 @@
+db/*.db
+db/*.db-shm
+db/*.db-wal
+uploads/
+tests/
+.git/

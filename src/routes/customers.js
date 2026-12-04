@@ -5,7 +5,9 @@ import { withTransaction } from '../../db/database.js';
 import { HttpError, json, logAudit, nextTableId, readBody } from '../helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const UPLOAD_DIR = path.resolve(__dirname, '../../uploads/docs');
+const UPLOAD_DIR =
+  process.env.YATRALANE_UPLOADS ||
+  (process.env.VERCEL ? '/tmp/yatralane-uploads/docs' : path.resolve(__dirname, '../../uploads/docs'));
 
 export function registerCustomerRoutes(router) {
   router.add(
