@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/database.js';
-import { addDays, fd, HttpError, json, logActivity, nextTableId, readBody, TODAY } from '../helpers.js';
+import { addDays, fd, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
 
 export function registerLeadRoutes(router) {
   router.add(
@@ -69,18 +69,49 @@ export function registerLeadRoutes(router) {
     '/api/leads/:id',
     async (req, res, { params }) => {
       const b = await readBody(req);
-      withTransaction((db) => {
+      const updated = withTransaction((db) => {
         const existing = db.prepare('SELECT * FROM leads WHERE id = ?').get(params.id);
         if (!existing) throw new HttpError(404, 'Lead not found');
+        const name = b.name !== undefined ? String(b.name).trim() || existing.name : existing.name;
+        const phone = b.phone !== undefined ? String(b.phone).trim() || existing.phone : existing.phone;
+        const email = b.email !== undefined ? String(b.email).trim() : existing.email;
+        const pkg = b.pkg !== undefined ? String(b.pkg) || existing.pkg_id : existing.pkg_id;
+        const date = b.date !== undefined ? String(b.date) : existing.travel_date;
+        const pax = b.pax !== undefined && Number(b.pax) > 0 ? Number(b.pax) : existing.pax;
+        const budget = b.budget !== undefined ? Number(b.budget) || 0 : existing.budget;
+        const source = b.source !== undefined ? String(b.source) || existing.source : existing.source;
+        const owner = b.owner !== undefined ? String(b.owner) : existing.owner;
+        const status = b.status !== undefined ? String(b.status) : existing.status;
+
+        db.prepare(
+          `UPDATE leads SET name=?, phone=?, email=?, pkg_id=?, travel_date=?, pax=?, budget=?, source=?, owner=?, status=? WHERE id=?`
+        ).run(name, phone, email, pkg, date, pax, budget, source, owner, status, params.id);
+
         if (b.status !== undefined && b.status !== existing.status) {
-          db.prepare('UPDATE leads SET status = ? WHERE id = ?').run(String(b.status), params.id);
           db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(
             params.id, 'Just now', 'Status changed to ' + b.status
           );
         }
-        if (b.owner !== undefined && b.owner !== existing.owner) {
-          db.prepare('UPDATE leads SET owner = ? WHERE id = ?').run(String(b.owner), params.id);
-        }
+        return {
+          id: existing.id, name, phone, email, pkg, date, pax, budget, source, owner, status,
+          follow: existing.follow_up, created: existing.created_at,
+        };
+      });
+      json(res, 200, { ok: true, lead: updated });
+    },
+    { perm: 'leads' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/leads/:id',
+    (_req, res, { params, user }) => {
+      withTransaction((db) => {
+        const existing = db.prepare('SELECT id, name FROM leads WHERE id = ?').get(params.id);
+        if (!existing) throw new HttpError(404, 'Lead not found');
+        db.prepare('UPDATE quotations SET lead_id = NULL WHERE lead_id = ?').run(params.id);
+        db.prepare('DELETE FROM leads WHERE id = ?').run(params.id);
+        logAudit(db, user.n, `Deleted lead ${existing.name}`, params.id);
       });
       json(res, 200, { ok: true });
     },

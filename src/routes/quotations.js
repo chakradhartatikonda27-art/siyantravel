@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/database.js';
-import { addDays, HttpError, json, logActivity, nextTableId, readBody, TODAY } from '../helpers.js';
+import { addDays, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
 
 const ADD = [
   { k: 'ins', n: 'Travel insurance', p: 450, pp: 1 },
@@ -31,7 +31,7 @@ export function registerQuotationRoutes(router) {
       if (!p) throw new HttpError(404, 'Package not found');
       const addObj = b.add && typeof b.add === 'object' ? b.add : {};
       const disc = Math.max(0, Number(b.disc) || 0);
-      const gst = Math.max(0, Number(b.gst) ?? 5);
+      const gst = Number.isFinite(Number(b.gst)) ? Math.max(0, Number(b.gst)) : 5;
       const terms = String(b.terms || '30% advance to confirm, balance 7 days before travel.');
       const date = String(b.date || addDays(TODAY, 21));
       const phone = String(b.phone || '').trim();
@@ -159,6 +159,22 @@ export function registerQuotationRoutes(router) {
       });
 
       json(res, 201, out);
+    },
+    { perm: 'quotations' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/quotations/:id',
+    async (_req, res, { params, user }) => {
+      withTransaction((db) => {
+        const existing = db.prepare('SELECT id, name FROM quotations WHERE id = ?').get(params.id);
+        if (!existing) throw new HttpError(404, 'Quotation not found');
+        db.prepare('DELETE FROM quotations WHERE id = ?').run(params.id);
+        logAudit(db, user.n, `Deleted quotation ${params.id}`, existing.name);
+        logActivity(db, `Deleted quotation ${params.id} (${existing.name})`, 'trash');
+      });
+      json(res, 200, { ok: true });
     },
     { perm: 'quotations' }
   );

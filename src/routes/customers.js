@@ -153,4 +153,122 @@ export function registerCustomerRoutes(router) {
     },
     { perm: 'customers' }
   );
+
+  router.add(
+    'PATCH',
+    '/api/customers/:id',
+    async (req, res, { params, user }) => {
+      const b = await readBody(req);
+      const customer = withTransaction((db) => {
+        const cur = db.prepare('SELECT * FROM customers WHERE id = ?').get(params.id);
+        if (!cur) throw new HttpError(404, 'Customer not found');
+        const name = b.name !== undefined ? String(b.name || '').trim() : cur.name;
+        const phone = b.phone !== undefined ? String(b.phone || '').trim() : cur.phone;
+        if (!name || phone.replace(/\D/g, '').length < 10) {
+          throw new HttpError(400, 'Valid name and 10-digit phone number are required.');
+        }
+        const email = b.email !== undefined ? String(b.email).trim() : cur.email;
+        const city = b.city !== undefined ? String(b.city).trim() : cur.city;
+        const prefs = b.prefs !== undefined ? String(b.prefs).trim() : cur.prefs;
+        db.prepare('UPDATE customers SET name = ?, phone = ?, email = ?, city = ?, prefs = ? WHERE id = ?').run(
+          name, phone, email, city, prefs, params.id
+        );
+        logAudit(db, user.n, `Updated customer ${name}`, params.id);
+        return { id: params.id, name, phone, email, city, prefs };
+      });
+      json(res, 200, { customer });
+    },
+    { perm: 'customers' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/customers/:id',
+    (_req, res, { params, user }) => {
+      withTransaction((db) => {
+        const cur = db.prepare('SELECT id, name FROM customers WHERE id = ?').get(params.id);
+        if (!cur) throw new HttpError(404, 'Customer not found');
+        const activeBk = db.prepare("SELECT COUNT(*) AS cnt FROM bookings WHERE cust_id = ? AND status != 'Cancelled'").get(params.id).cnt;
+        if (activeBk > 0) {
+          throw new HttpError(409, `Cannot delete ${cur.name}: ${activeBk} active booking(s) exist.`);
+        }
+        db.prepare('DELETE FROM bookings WHERE cust_id = ?').run(params.id);
+        db.prepare('DELETE FROM customers WHERE id = ?').run(params.id);
+        logAudit(db, user.n, `Deleted customer ${cur.name}`, params.id);
+      });
+      json(res, 200, { ok: true });
+    },
+    { perm: 'customers' }
+  );
+
+  router.add(
+    'POST',
+    '/api/customers/:id/travellers',
+    async (req, res, { params }) => {
+      const b = await readBody(req);
+      const name = String(b.n || b.name || '').trim();
+      const rel = String(b.rel || 'Co-traveller').trim();
+      const ok = !!b.ok;
+      if (!name) throw new HttpError(400, 'Traveller name is required.');
+      const travellers = withTransaction((db) => {
+        const cur = db.prepare('SELECT id FROM customers WHERE id = ?').get(params.id);
+        if (!cur) throw new HttpError(404, 'Customer not found');
+        db.prepare('INSERT INTO customer_travellers (customer_id, name, relation, verified) VALUES (?, ?, ?, ?)').run(
+          params.id, name, rel, ok ? 1 : 0
+        );
+        return db
+          .prepare('SELECT name AS n, relation AS rel, verified AS ok FROM customer_travellers WHERE customer_id = ? ORDER BY id ASC')
+          .all(params.id)
+          .map((t) => ({ n: t.n, rel: t.rel, ok: !!t.ok }));
+      });
+      json(res, 201, { travellers });
+    },
+    { perm: 'customers' }
+  );
+
+  router.add(
+    'PATCH',
+    '/api/customers/:id/travellers/:idx',
+    async (req, res, { params }) => {
+      const b = await readBody(req);
+      const idx = Number(params.idx);
+      const travellers = withTransaction((db) => {
+        const rows = db.prepare('SELECT * FROM customer_travellers WHERE customer_id = ? ORDER BY id ASC').all(params.id);
+        const row = rows[idx];
+        if (!row) throw new HttpError(404, 'Traveller not found');
+        const nextName = b.n !== undefined ? String(b.n).trim() || row.name : row.name;
+        const nextRel = b.rel !== undefined ? String(b.rel).trim() || row.relation : row.relation;
+        const nextOk = b.ok !== undefined ? (b.ok ? 1 : 0) : row.verified ? 0 : 1;
+        db.prepare('UPDATE customer_travellers SET name = ?, relation = ?, verified = ? WHERE id = ?').run(
+          nextName, nextRel, nextOk, row.id
+        );
+        return db
+          .prepare('SELECT name AS n, relation AS rel, verified AS ok FROM customer_travellers WHERE customer_id = ? ORDER BY id ASC')
+          .all(params.id)
+          .map((t) => ({ n: t.n, rel: t.rel, ok: !!t.ok }));
+      });
+      json(res, 200, { travellers });
+    },
+    { perm: 'customers' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/customers/:id/travellers/:idx',
+    (_req, res, { params }) => {
+      const idx = Number(params.idx);
+      const travellers = withTransaction((db) => {
+        const rows = db.prepare('SELECT * FROM customer_travellers WHERE customer_id = ? ORDER BY id ASC').all(params.id);
+        const row = rows[idx];
+        if (!row) throw new HttpError(404, 'Traveller not found');
+        db.prepare('DELETE FROM customer_travellers WHERE id = ?').run(row.id);
+        return db
+          .prepare('SELECT name AS n, relation AS rel, verified AS ok FROM customer_travellers WHERE customer_id = ? ORDER BY id ASC')
+          .all(params.id)
+          .map((t) => ({ n: t.n, rel: t.rel, ok: !!t.ok }));
+      });
+      json(res, 200, { travellers });
+    },
+    { perm: 'customers' }
+  );
 }

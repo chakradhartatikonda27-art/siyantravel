@@ -18,6 +18,7 @@ export function registerBookingRoutes(router) {
       const b = await readBody(req);
       const custId = String(b.cust || '').trim();
       const pkgId = String(b.pkg || '').trim();
+      const depId = b.dep ? String(b.dep).trim() : null;
       const date = String(b.date || addDays(TODAY, 21));
       const pax = Number(b.pax || 0);
       const adv = Number(b.adv || 0);
@@ -29,12 +30,15 @@ export function registerBookingRoutes(router) {
         const c = db.prepare('SELECT id, name FROM customers WHERE id = ?').get(custId);
         const p = db.prepare('SELECT id, price FROM packages WHERE id = ?').get(pkgId);
         if (!c || !p) throw new HttpError(404, 'Customer or package not found');
+        if (depId && !db.prepare('SELECT 1 FROM departures WHERE id = ?').get(depId)) {
+          throw new HttpError(404, 'Selected departure not found');
+        }
         const id = nextTableId(db, 'bookings', 'id', 'BK-', 1031);
         const total = p.price * pax;
         db.prepare(
           `INSERT INTO bookings (id, cust_id, pkg_id, dep_id, travel_date, pax, total, booked_at, status, refund)
-           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'Confirmed', 0)`
-        ).run(id, custId, pkgId, date, pax, total, TODAY);
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', 0)`
+        ).run(id, custId, pkgId, depId, date, pax, total, TODAY);
 
         const pays = [];
         if (adv > 0) {
@@ -42,7 +46,7 @@ export function registerBookingRoutes(router) {
         }
         logActivity(db, `Booking ${id} created for ${c.name}`, 'ticket');
         return {
-          id, cust: custId, pkg: pkgId, dep: null, date, pax, total, booked: TODAY,
+          id, cust: custId, pkg: pkgId, dep: depId, date, pax, total, booked: TODAY,
           status: 'Confirmed', refund: 0, pays,
         };
       });
@@ -143,5 +147,23 @@ export function registerBookingRoutes(router) {
       json(res, 200, { allocs: saved });
     },
     { perm: ['operations', 'bookings'] }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/bookings/:id',
+    async (_req, res, { params, user }) => {
+      withTransaction((db) => {
+        const existing = db.prepare('SELECT id, cust_id FROM bookings WHERE id = ?').get(params.id);
+        if (!existing) throw new HttpError(404, 'Booking not found');
+        db.prepare('DELETE FROM booking_payments WHERE booking_id = ?').run(params.id);
+        db.prepare('DELETE FROM booking_allocations WHERE booking_id = ?').run(params.id);
+        db.prepare('DELETE FROM bookings WHERE id = ?').run(params.id);
+        logAudit(db, user.n, `Deleted booking ${params.id}`, existing.cust_id);
+        logActivity(db, `Deleted booking ${params.id}`, 'trash');
+      });
+      json(res, 200, { ok: true });
+    },
+    { perm: 'bookings' }
   );
 }

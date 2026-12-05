@@ -85,7 +85,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v7/);
+    assert.match(sw.text, /yatralane-shell-v8/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -436,5 +436,225 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal(bootAfter.status, 200);
     assert.ok(bootAfter.data.AUDIT.length >= 3);
     assert.ok(bootAfter.data.branches.some((b) => b.name === 'Bengaluru'));
+  });
+
+  it('supports full Add/Edit/Update/Delete CRUD across all CRM entities', async () => {
+    // Package + Itinerary day & activity CRUD
+    const pkgAdd = await req('POST', '/api/packages', {
+      name: 'Spiti Valley Loop',
+      dest: 'Spiti',
+      from: 'Chandigarh',
+      nights: 4,
+      price: 29500,
+      region: 'Domestic',
+      hotel: 'Himalayan Stay',
+    }, ownerToken);
+    assert.equal(pkgAdd.status, 201);
+    const pkgId = pkgAdd.data.pkg.id;
+
+    const pkgPatch = await req('PATCH', `/api/packages/${pkgId}`, {
+      name: 'Spiti Expedition Pro',
+      dest: 'Kaza & Spiti',
+      nights: 5,
+      price: 31500,
+    }, ownerToken);
+    assert.equal(pkgPatch.status, 200);
+    assert.equal(pkgPatch.data.pkg.name, 'Spiti Expedition Pro');
+    assert.equal(pkgPatch.data.pkg.nights, 5);
+
+    const dayAdd = await req('POST', `/api/packages/${pkgId}/days`, {}, ownerToken);
+    assert.equal(dayAdd.status, 201);
+    const dayPatch = await req('PATCH', `/api/packages/${pkgId}/days/0`, {
+      title: 'Arrive Kaza',
+      location: 'Kaza',
+      meals: 'Dinner',
+    }, ownerToken);
+    assert.equal(dayPatch.status, 200);
+    assert.equal(dayPatch.data.pkg.days[0].loc, 'Kaza');
+
+    const actAdd = await req('POST', `/api/packages/${pkgId}/days/0/activities`, { text: 'Key Monastery visit' }, ownerToken);
+    assert.equal(actAdd.status, 201);
+    const actIdx = actAdd.data.pkg.days[0].acts.length - 1;
+    const actDel = await req('DELETE', `/api/packages/${pkgId}/days/0/activities/${actIdx}`, undefined, ownerToken);
+    assert.equal(actDel.status, 200);
+    assert.ok(!actDel.data.pkg.days[0].acts.includes('Key Monastery visit'));
+
+    const daysBefore = actDel.data.pkg.days.length;
+    const dayDel = await req('DELETE', `/api/packages/${pkgId}/days/${daysBefore - 1}`, undefined, ownerToken);
+    assert.equal(dayDel.status, 200);
+    assert.equal(dayDel.data.pkg.days.length, daysBefore - 1);
+
+    // Lead CRUD
+    const leadAdd = await req('POST', '/api/leads', {
+      name: 'Vikram Sethi',
+      phone: '9848099887',
+      pkg: pkgId,
+      pax: 3,
+      budget: 90000,
+    }, ownerToken);
+    assert.equal(leadAdd.status, 201);
+    const leadId = leadAdd.data.lead.id;
+    const leadPatch = await req('PATCH', `/api/leads/${leadId}`, {
+      name: 'Vikram Sethi Jr',
+      pax: 4,
+      status: 'Contacted',
+    }, ownerToken);
+    assert.equal(leadPatch.status, 200);
+    assert.equal(leadPatch.data.lead.name, 'Vikram Sethi Jr');
+    const leadDel = await req('DELETE', `/api/leads/${leadId}`, undefined, ownerToken);
+    assert.equal(leadDel.status, 200);
+
+    // Quotation create + delete
+    const qAdd = await req('POST', '/api/quotations', {
+      name: 'Tarun Rao',
+      phone: '9848055441',
+      pkg: pkgId,
+      pax: 2,
+      date: '2027-04-10',
+      status: 'Draft',
+    }, ownerToken);
+    assert.equal(qAdd.status, 201);
+    const qDel = await req('DELETE', `/api/quotations/${qAdd.data.quote.id}`, undefined, ownerToken);
+    assert.equal(qDel.status, 200);
+
+    // Appointment CRUD
+    const apAdd = await req('POST', '/api/appointments', {
+      name: 'Divya Menon',
+      phone: '9848077665',
+      date: '2027-03-10',
+      time: '11:30 am',
+      mode: 'Video call',
+    }, ownerToken);
+    assert.equal(apAdd.status, 201);
+    const apPatch = await req('PATCH', `/api/appointments/${apAdd.data.appointment.id}`, {
+      name: 'Divya M',
+      status: 'Confirmed',
+    }, ownerToken);
+    assert.equal(apPatch.status, 200);
+    assert.equal(apPatch.data.appointment.name, 'Divya M');
+    const apDel = await req('DELETE', `/api/appointments/${apAdd.data.appointment.id}`, undefined, ownerToken);
+    assert.equal(apDel.status, 200);
+
+    // Customer & Co-travellers CRUD
+    const custAdd = await req('POST', '/api/customers', {
+      name: 'Raghav Joshi',
+      phone: '9848066554',
+      city: 'Pune',
+    }, ownerToken);
+    assert.equal(custAdd.status, 201);
+    const custId = custAdd.data.customer.id;
+    const custPatch = await req('PATCH', `/api/customers/${custId}`, {
+      city: 'Mumbai',
+      prefs: 'Window seats',
+    }, ownerToken);
+    assert.equal(custPatch.status, 200);
+    assert.equal(custPatch.data.customer.city, 'Mumbai');
+
+    const trAdd = await req('POST', `/api/customers/${custId}/travellers`, {
+      n: 'Pooja Joshi',
+      rel: 'Spouse',
+      ok: false,
+    }, ownerToken);
+    assert.equal(trAdd.status, 201);
+    assert.equal(trAdd.data.travellers.length, 2);
+
+    const trPatch = await req('PATCH', `/api/customers/${custId}/travellers/1`, { ok: true }, ownerToken);
+    assert.equal(trPatch.status, 200);
+    assert.equal(trPatch.data.travellers[1].ok, true);
+
+    const trDel = await req('DELETE', `/api/customers/${custId}/travellers/1`, undefined, ownerToken);
+    assert.equal(trDel.status, 200);
+    assert.equal(trDel.data.travellers.length, 1);
+
+    // Departure, Booking, Vendor & Expense CRUD (+ delete guards)
+    const depAdd = await req('POST', '/api/departures', {
+      pkg: pkgId,
+      start: '2027-05-01',
+      cap: 12,
+      coord: 'Arjun',
+    }, ownerToken);
+    assert.equal(depAdd.status, 201);
+    const depId = depAdd.data.departure.id;
+    const depPatch = await req('PATCH', `/api/departures/${depId}`, {
+      cap: 16,
+      coord: 'Kiran',
+    }, ownerToken);
+    assert.equal(depPatch.status, 200);
+    assert.equal(depPatch.data.departure.cap, 16);
+
+    const bkAdd = await req('POST', '/api/bookings', {
+      cust: custId,
+      pkg: pkgId,
+      dep: depId,
+      pax: 2,
+      adv: 10000,
+    }, ownerToken);
+    assert.equal(bkAdd.status, 201);
+    const bkId = bkAdd.data.booking.id;
+
+    // Cannot delete customer/departure/package while active booking exists
+    assert.equal((await req('DELETE', `/api/customers/${custId}`, undefined, ownerToken)).status, 409);
+    assert.equal((await req('DELETE', `/api/departures/${depId}`, undefined, ownerToken)).status, 409);
+    assert.equal((await req('DELETE', `/api/packages/${pkgId}`, undefined, ownerToken)).status, 409);
+
+    const venAdd = await req('POST', '/api/vendors', {
+      name: 'Spiti Inn',
+      type: 'Hotel',
+      city: 'Kaza',
+      phone: '9848011122',
+    }, ownerToken);
+    assert.equal(venAdd.status, 201);
+    const venId = venAdd.data.vendor.id;
+    const venPatch = await req('PATCH', `/api/vendors/${venId}`, { city: 'Manali' }, ownerToken);
+    assert.equal(venPatch.status, 200);
+    assert.equal(venPatch.data.vendor.city, 'Manali');
+
+    const expAdd = await req('POST', '/api/expenses', {
+      vendor: venId,
+      dep: depId,
+      billed: 15000,
+      paid: 0,
+    }, ownerToken);
+    assert.equal(expAdd.status, 201);
+    const expId = expAdd.data.expense.id;
+    const expPatch = await req('PATCH', `/api/expenses/${expId}`, { paid: 5000, billed: 16000 }, ownerToken);
+    assert.equal(expPatch.status, 200);
+    assert.equal(expPatch.data.expense.paid, 5000);
+
+    // Clean teardown in dependency order
+    assert.equal((await req('DELETE', `/api/expenses/${expId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/vendors/${venId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/bookings/${bkId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/customers/${custId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/departures/${depId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/packages/${pkgId}`, undefined, ownerToken)).status, 200);
+
+    // Team & Branch Add + Edit + Delete (+ 409 branch delete guard)
+    const brAdd = await req('POST', '/api/settings/branches', {
+      name: 'Kochi',
+      location: 'MG Road, Kochi',
+    }, ownerToken);
+    assert.equal(brAdd.status, 201);
+    const brId = brAdd.data.branch.id;
+
+    const brStaff = await req('POST', '/api/settings/team', {
+      name: 'Nikhil Thomas',
+      email: 'nikhil@bluepeak.example',
+      role: 'Sales executive',
+      branch: 'Kochi',
+      password: 'password123',
+    }, ownerToken);
+    assert.equal(brStaff.status, 201);
+
+    const brPatch = await req('PATCH', `/api/settings/branches/${brId}`, {
+      name: 'Kochi Fort',
+      location: 'Fort Kochi, Kerala',
+    }, ownerToken);
+    assert.equal(brPatch.status, 200);
+    assert.equal(brPatch.data.branch.name, 'Kochi Fort');
+
+    assert.equal((await req('DELETE', `/api/settings/branches/${brId}`, undefined, ownerToken)).status, 409);
+    assert.equal((await req('DELETE', `/api/settings/team/${brStaff.data.member.id}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/settings/branches/${brId}`, undefined, ownerToken)).status, 200);
   });
 });

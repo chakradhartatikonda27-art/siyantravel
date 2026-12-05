@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/database.js';
-import { HttpError, json, nextTableId, readBody } from '../helpers.js';
+import { HttpError, json, logAudit, nextTableId, readBody } from '../helpers.js';
 import { loadPackages } from './bootstrap.js';
 
 function getPkg(db, id) {
@@ -92,12 +92,16 @@ export function registerPackageRoutes(router) {
   router.add(
     'PATCH',
     '/api/packages/:id',
-    async (req, res, { params }) => {
+    async (req, res, { params, user }) => {
       const b = await readBody(req);
       const pkg = withTransaction((db) => {
         const cur = db.prepare('SELECT * FROM packages WHERE id = ?').get(params.id);
         if (!cur) throw new HttpError(404, 'Package not found');
         const name = b.name !== undefined ? String(b.name).trim() || cur.name : cur.name;
+        const dest = b.dest !== undefined ? String(b.dest).trim() || cur.dest : cur.dest;
+        const fromLoc = b.from !== undefined ? String(b.from).trim() || cur.from_loc : cur.from_loc;
+        const region = b.region !== undefined ? String(b.region).trim() || cur.region : cur.region;
+        const nights = b.nights !== undefined && Number(b.nights) > 0 ? Number(b.nights) : cur.nights;
         const price = b.price !== undefined && Number(b.price) > 0 ? Number(b.price) : cur.price;
         const cost = b.cost !== undefined && Number(b.cost) >= 0 ? Number(b.cost) : cur.cost;
         const hotel = b.hotel !== undefined ? String(b.hotel).trim() || cur.hotel : cur.hotel;
@@ -112,11 +116,37 @@ export function registerPackageRoutes(router) {
           galleryJson = JSON.stringify(arr);
         }
         db.prepare(
-          `UPDATE packages SET name = ?, price = ?, cost = ?, hotel = ?, transport = ?, meals = ?, image_url = ?, gallery_json = ? WHERE id = ?`
-        ).run(name, price, cost, hotel, transport, meals, img, galleryJson, params.id);
+          `UPDATE packages SET name = ?, dest = ?, from_loc = ?, region = ?, nights = ?, price = ?, cost = ?, hotel = ?, transport = ?, meals = ?, image_url = ?, gallery_json = ? WHERE id = ?`
+        ).run(name, dest, fromLoc, region, nights, price, cost, hotel, transport, meals, img, galleryJson, params.id);
+        logAudit(db, user.n, `Updated package ${name}`, params.id);
         return getPkg(db, params.id);
       });
       json(res, 200, { pkg });
+    },
+    { perm: 'packages' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/packages/:id',
+    (_req, res, { params, user }) => {
+      withTransaction((db) => {
+        const cur = db.prepare('SELECT id, name FROM packages WHERE id = ?').get(params.id);
+        if (!cur) throw new HttpError(404, 'Package not found');
+        const usedBk = db.prepare('SELECT COUNT(*) AS cnt FROM bookings WHERE pkg_id = ?').get(params.id).cnt;
+        if (usedBk > 0) {
+          throw new HttpError(409, `Cannot delete "${cur.name}" because ${usedBk} booking(s) reference it.`);
+        }
+        const usedDep = db.prepare('SELECT COUNT(*) AS cnt FROM departures WHERE pkg_id = ?').get(params.id).cnt;
+        if (usedDep > 0) {
+          throw new HttpError(409, `Cannot delete "${cur.name}" because ${usedDep} departure(s) reference it.`);
+        }
+        db.prepare('DELETE FROM quotations WHERE pkg_id = ?').run(params.id);
+        db.prepare('DELETE FROM leads WHERE pkg_id = ?').run(params.id);
+        db.prepare('DELETE FROM packages WHERE id = ?').run(params.id);
+        logAudit(db, user.n, `Deleted package ${cur.name}`, params.id);
+      });
+      json(res, 200, { ok: true });
     },
     { perm: 'packages' }
   );
@@ -151,11 +181,37 @@ export function registerPackageRoutes(router) {
     async (req, res, { params }) => {
       const b = await readBody(req);
       const index = Number(params.index);
-      const title = String(b.title || '').trim();
+      const pkg = withTransaction((db) => {
+        const days = db.prepare('SELECT * FROM package_days WHERE package_id = ? ORDER BY sort_order ASC').all(params.id);
+        const day = days[index];
+        if (!day) throw new HttpError(404, 'Day not found');
+        const title = b.title !== undefined ? String(b.title).trim() || day.title : day.title;
+        const location = b.location !== undefined ? String(b.location).trim() || day.location : day.location;
+        const meals = b.meals !== undefined ? String(b.meals).trim() || day.meals : day.meals;
+        const actsJson = Array.isArray(b.acts) ? JSON.stringify(b.acts.map((x) => String(x).trim()).filter(Boolean)) : day.acts_json;
+        db.prepare('UPDATE package_days SET title = ?, location = ?, meals = ?, acts_json = ? WHERE id = ?').run(
+          title, location, meals, actsJson, day.id
+        );
+        return getPkg(db, params.id);
+      });
+      json(res, 200, { pkg });
+    },
+    { perm: 'itinerary' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/packages/:id/days/:index',
+    (_req, res, { params }) => {
+      const index = Number(params.index);
       const pkg = withTransaction((db) => {
         const days = db.prepare('SELECT * FROM package_days WHERE package_id = ? ORDER BY sort_order ASC').all(params.id);
         if (!days[index]) throw new HttpError(404, 'Day not found');
-        db.prepare('UPDATE package_days SET title = ? WHERE id = ?').run(title, days[index].id);
+        if (days.length <= 1) throw new HttpError(400, 'An itinerary must have at least 1 day.');
+        db.prepare('DELETE FROM package_days WHERE id = ?').run(days[index].id);
+        const rest = days.filter((_, i) => i !== index);
+        const upd = db.prepare('UPDATE package_days SET sort_order = ? WHERE id = ?');
+        rest.forEach((d, idx) => upd.run(idx, d.id));
         return getPkg(db, params.id);
       });
       json(res, 200, { pkg });
@@ -198,6 +254,26 @@ export function registerPackageRoutes(router) {
         return getPkg(db, params.id);
       });
       json(res, 201, { pkg });
+    },
+    { perm: 'itinerary' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/packages/:id/days/:index/activities/:actIndex',
+    (_req, res, { params }) => {
+      const index = Number(params.index);
+      const actIndex = Number(params.actIndex);
+      const pkg = withTransaction((db) => {
+        const days = db.prepare('SELECT * FROM package_days WHERE package_id = ? ORDER BY sort_order ASC').all(params.id);
+        if (!days[index]) throw new HttpError(404, 'Day not found');
+        const acts = JSON.parse(days[index].acts_json || '[]');
+        if (actIndex < 0 || actIndex >= acts.length) throw new HttpError(404, 'Activity not found');
+        acts.splice(actIndex, 1);
+        db.prepare('UPDATE package_days SET acts_json = ? WHERE id = ?').run(JSON.stringify(acts), days[index].id);
+        return getPkg(db, params.id);
+      });
+      json(res, 200, { pkg });
     },
     { perm: 'itinerary' }
   );

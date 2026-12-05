@@ -271,4 +271,67 @@ export function registerSettingsRoutes(router) {
     },
     { perm: 'workspace' }
   );
+
+  router.add(
+    'DELETE',
+    '/api/settings/team/:id',
+    async (_req, res, { params, user }) => {
+      const targetId = Number(params.id);
+      if (targetId === Number(user.id)) {
+        throw new HttpError(400, 'You cannot remove your own active account.');
+      }
+      withTransaction((db) => {
+        const existing = db.prepare('SELECT id, name, branch FROM users WHERE id = ?').get(targetId);
+        if (!existing) throw new HttpError(404, 'Team member not found');
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(targetId);
+        db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
+        db.prepare('UPDATE branches SET member_count = MAX(0, member_count - 1) WHERE name = ?').run(existing.branch);
+        logAudit(db, user.n, `Removed team member ${existing.name}`, existing.branch);
+      });
+      json(res, 200, { ok: true });
+    },
+    { perm: 'workspace' }
+  );
+
+  router.add(
+    'PATCH',
+    '/api/settings/branches/:id',
+    async (req, res, { params, user }) => {
+      const b = await readBody(req);
+      const branch = withTransaction((db) => {
+        const existing = db.prepare('SELECT * FROM branches WHERE id = ?').get(Number(params.id));
+        if (!existing) throw new HttpError(404, 'Branch not found');
+        const name = b.name !== undefined ? String(b.name || '').trim() : existing.name;
+        const location = b.location !== undefined ? String(b.location || '').trim() : existing.location;
+        if (!name || !location) throw new HttpError(400, 'Branch name and location are required.');
+        db.prepare('UPDATE branches SET name = ?, location = ? WHERE id = ?').run(name, location, existing.id);
+        if (name !== existing.name) {
+          db.prepare('UPDATE users SET branch = ? WHERE branch = ?').run(name, existing.name);
+        }
+        logAudit(db, user.n, `Updated branch ${name}`, location);
+        return { id: existing.id, name, location, member_count: existing.member_count };
+      });
+      json(res, 200, { branch });
+    },
+    { perm: 'workspace' }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/settings/branches/:id',
+    async (_req, res, { params, user }) => {
+      withTransaction((db) => {
+        const existing = db.prepare('SELECT * FROM branches WHERE id = ?').get(Number(params.id));
+        if (!existing) throw new HttpError(404, 'Branch not found');
+        const assigned = db.prepare('SELECT COUNT(*) AS n FROM users WHERE branch = ?').get(existing.name).n;
+        if (assigned > 0) {
+          throw new HttpError(409, 'Branch has team members assigned. Reassign or remove them first.');
+        }
+        db.prepare('DELETE FROM branches WHERE id = ?').run(existing.id);
+        logAudit(db, user.n, `Deleted branch ${existing.name}`, existing.location);
+      });
+      json(res, 200, { ok: true });
+    },
+    { perm: 'workspace' }
+  );
 }

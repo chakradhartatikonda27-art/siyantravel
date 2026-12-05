@@ -29,6 +29,71 @@ export function registerTripRoutes(router) {
 
   router.add(
     'PATCH',
+    '/api/departures/:id',
+    async (req, res, { params, user }) => {
+      const b = await readBody(req);
+      const departure = withTransaction((db) => {
+        const row = db.prepare('SELECT * FROM departures WHERE id = ?').get(params.id);
+        if (!row) throw new HttpError(404, 'Departure not found');
+        const pkg = b.pkg !== undefined ? String(b.pkg || '').trim() : row.pkg_id;
+        const start = b.start !== undefined ? String(b.start || '').trim() : row.start_date;
+        const cap = b.cap !== undefined ? Number(b.cap || 0) : row.capacity;
+        const coord = b.coord !== undefined ? String(b.coord || '').trim() : row.coordinator;
+        const waitlist = b.waitlist !== undefined ? Math.max(0, Number(b.waitlist || 0)) : row.waitlist;
+        if (!pkg || !start || !(cap > 0)) {
+          throw new HttpError(400, 'Package, start date, and positive capacity are required.');
+        }
+        if (!db.prepare('SELECT 1 FROM packages WHERE id = ?').get(pkg)) {
+          throw new HttpError(404, 'Selected package not found');
+        }
+        db.prepare('UPDATE departures SET pkg_id = ?, start_date = ?, capacity = ?, coordinator = ?, waitlist = ? WHERE id = ?')
+          .run(pkg, start, cap, coord || 'Arjun', waitlist, params.id);
+        logAudit(db, user.n, `Updated departure ${params.id}`, `${pkg} · ${start}`);
+        return {
+          id: params.id,
+          pkg,
+          start,
+          cap,
+          coord: coord || 'Arjun',
+          waitlist,
+          checks: JSON.parse(row.checks_json || '{}'),
+        };
+      });
+      json(res, 200, { departure });
+    },
+    { perm: ['trips', 'operations'] }
+  );
+
+  router.add(
+    'DELETE',
+    '/api/departures/:id',
+    async (_req, res, { params, user }) => {
+      withTransaction((db) => {
+        const row = db.prepare('SELECT id, pkg_id, start_date FROM departures WHERE id = ?').get(params.id);
+        if (!row) throw new HttpError(404, 'Departure not found');
+        const activeBks = db
+          .prepare("SELECT COUNT(*) AS n FROM bookings WHERE dep_id = ? AND status != 'Cancelled'")
+          .get(params.id).n;
+        if (activeBks > 0) {
+          throw new HttpError(409, 'Departure has active bookings. Reassign or cancel them first.');
+        }
+        const expCount = db.prepare('SELECT COUNT(*) AS n FROM vendor_expenses WHERE dep_id = ?').get(params.id).n;
+        if (expCount > 0) {
+          throw new HttpError(409, 'Departure has vendor expenses recorded. Delete those expenses first.');
+        }
+        db.prepare('UPDATE bookings SET dep_id = NULL WHERE dep_id = ?').run(params.id);
+        db.prepare('DELETE FROM departure_waitlist WHERE dep_id = ?').run(params.id);
+        db.prepare('DELETE FROM departures WHERE id = ?').run(params.id);
+        logAudit(db, user.n, `Deleted departure ${params.id}`, `${row.pkg_id} · ${row.start_date}`);
+        logActivity(db, `Deleted departure ${params.id}`, 'trash');
+      });
+      json(res, 200, { ok: true });
+    },
+    { perm: 'trips' }
+  );
+
+  router.add(
+    'PATCH',
     '/api/departures/:id/checks',
     async (req, res, { params }) => {
       const b = await readBody(req);
