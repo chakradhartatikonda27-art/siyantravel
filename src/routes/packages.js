@@ -38,20 +38,36 @@ export function registerPackageRoutes(router) {
           'https://images.unsplash.com/photo-1507061549437-b86e34070cb4?auto=format&fit=crop&w=1200&q=80',
           'https://images.unsplash.com/photo-1739191758500-1b81fe5430a2?auto=format&fit=crop&w=1200&q=80',
         ];
-        const inc = ['Stay', 'Transfers'];
-        const exc = ['Personal expenses'];
+        const inc = Array.isArray(b.inc) && b.inc.length ? b.inc.map((s) => String(s)) : ['Stay', 'Transfers'];
+        const exc = Array.isArray(b.exc) && b.exc.length ? b.exc.map((s) => String(s)) : ['Personal expenses'];
+        const transport = String(b.transport || '').trim() || 'To be decided';
+        const meals = String(b.meals || '').trim() || 'Breakfast';
         db.prepare(
           `INSERT INTO packages (id, name, dest, region, nights, from_loc, price, cost, art, hue, scene, hotel, transport, meals, inc_json, exc_json, image_url, gallery_json, custom)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'hill', 250, ?, ?, 'To be decided', 'Breakfast', ?, ?, ?, ?, 1)`
-        ).run(id, name, dest, region, nights, from, price, cost, scene, hotel, JSON.stringify(inc), JSON.stringify(exc), img, JSON.stringify(gallery));
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'hill', 250, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+        ).run(id, name, dest, region, nights, from, price, cost, scene, hotel, transport, meals, JSON.stringify(inc), JSON.stringify(exc), img, JSON.stringify(gallery));
 
         const insertDay = db.prepare(
           'INSERT INTO package_days (package_id, sort_order, title, location, acts_json, meals) VALUES (?, ?, ?, ?, ?, ?)'
         );
-        for (let i = 0; i < nights + 1; i++) {
-          insertDay.run(
-            id, i, i ? 'Day ' + (i + 1) : 'Arrival', dest, JSON.stringify(['Add activities for this day']), 'Breakfast'
-          );
+        const aiDays = Array.isArray(b.days) && b.days.length ? b.days : null;
+        if (aiDays) {
+          aiDays.forEach((dy, idx) => {
+            insertDay.run(
+              id,
+              idx,
+              String(dy.t || (idx ? 'Day ' + (idx + 1) : 'Arrival')),
+              String(dy.loc || dest),
+              JSON.stringify(Array.isArray(dy.acts) && dy.acts.length ? dy.acts : ['Sightseeing']),
+              String(dy.meals || meals)
+            );
+          });
+        } else {
+          for (let i = 0; i < nights + 1; i++) {
+            insertDay.run(
+              id, i, i ? 'Day ' + (i + 1) : 'Arrival', dest, JSON.stringify(['Add activities for this day']), 'Breakfast'
+            );
+          }
         }
         return getPkg(db, id);
       });

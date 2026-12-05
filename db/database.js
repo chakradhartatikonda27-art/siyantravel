@@ -35,10 +35,22 @@ export function getDb() {
   if (!wsCols.some((c) => c.name === 'social_json')) {
     _db.exec("ALTER TABLE workspace_settings ADD COLUMN social_json TEXT NOT NULL DEFAULT '{}';");
   }
+  if (!wsCols.some((c) => c.name === 'season_json')) {
+    _db.exec("ALTER TABLE workspace_settings ADD COLUMN season_json TEXT NOT NULL DEFAULT '{}';");
+  }
   const chCount = _db.prepare('SELECT COUNT(*) AS cnt FROM lead_channels').get().cnt;
   if (chCount > 0) {
     _db.prepare(
       "INSERT OR IGNORE INTO lead_channels (key, icon, description, spend, enabled) VALUES ('YouTube', 'youtube', 'Shorts, travel vlogs and video enquiry links', 6000, 1)"
+    ).run();
+    _db.prepare(
+      "INSERT OR IGNORE INTO lead_channels (key, icon, description, spend, enabled) VALUES ('WhatsApp', 'message-circle', 'Instant package selection & AI planner WhatsApp leads', 4500, 1)"
+    ).run();
+  }
+  const autoCount = _db.prepare('SELECT COUNT(*) AS cnt FROM automations').get().cnt;
+  if (autoCount > 0 && autoCount < 7) {
+    _db.prepare(
+      "INSERT INTO automations (trigger_text, action_text, channel, enabled) SELECT 'Customer selects package on website', 'Create WhatsApp lead in CRM and send instant brochure + seasonal tip', 'WhatsApp', 1 WHERE NOT EXISTS (SELECT 1 FROM automations WHERE trigger_text = 'Customer selects package on website')"
     ).run();
   }
   return _db;

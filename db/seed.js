@@ -443,6 +443,7 @@ export function seedDatabase({ force = false } = {}) {
       ['Balance due in 7 days', 'Send payment reminder to the customer', 'WhatsApp', 1],
       ['1 day before departure', 'Send travel instructions and coordinator contact', 'WhatsApp', 0],
       ['Trip completed', 'Ask for feedback and a review', 'WhatsApp', 0],
+      ['Customer selects package on website', 'Create WhatsApp lead in CRM and send instant brochure + seasonal tip', 'WhatsApp', 1],
     ];
     const insertAuto = tx.prepare('INSERT INTO automations (trigger_text, action_text, channel, enabled) VALUES (?, ?, ?, ?)');
     for (const a of AUTO) insertAuto.run(a[0], a[1], a[2], a[3]);

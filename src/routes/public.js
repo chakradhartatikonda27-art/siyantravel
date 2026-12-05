@@ -1,6 +1,6 @@
 import { withTransaction, getDb } from '../../db/database.js';
-import { addDays, fd, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY, waAutoDb } from '../helpers.js';
-import { loadPackages } from './bootstrap.js';
+import { addDays, fd, HttpError, inr, json, logActivity, logAudit, nextTableId, readBody, TODAY, waAutoDb } from '../helpers.js';
+import { hydrateSettings, loadPackages } from './bootstrap.js';
 
 export function registerPublicRoutes(router) {
   router.add('POST', '/api/public/enquiries', async (req, res) => {
@@ -12,6 +12,8 @@ export function registerPublicRoutes(router) {
     const pax = Number(body.pax || 0);
     const date = String(body.date || '').trim() || addDays(TODAY, 30);
     const msg = String(body.msg || '').trim();
+    const source = String(body.source || '').trim() === 'WhatsApp' ? 'WhatsApp' : 'Website';
+    const aiSummary = String(body.aiSummary || '').trim();
 
     if (!name) throw new HttpError(400, 'Please fill in your name.');
     if (phone.replace(/\D/g, '').length < 10) throw new HttpError(400, 'Enter a 10-digit mobile number.');
@@ -19,44 +21,61 @@ export function registerPublicRoutes(router) {
     if (!(pax > 0)) throw new HttpError(400, 'Enter at least 1 traveller.');
 
     const result = withTransaction((db) => {
-      const p = db.prepare('SELECT id, name, dest, price FROM packages WHERE id = ?').get(pkg);
+      const p = db.prepare('SELECT id, name, dest, nights, price, hotel FROM packages WHERE id = ?').get(pkg);
       if (!p) throw new HttpError(404, 'Package not found');
+      const settings = hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
+      const activeSeason = settings?.season?.theme && settings.season.theme !== 'none' ? settings.season.theme : '';
       const budget = Number(body.budget) || p.price * pax;
       const id = nextTableId(db, 'leads', 'id', 'L', 1);
       db.prepare(
         `INSERT INTO leads (id, name, phone, email, pkg_id, travel_date, pax, budget, source, owner, status, follow_up, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Website', 'Kiran', 'New', ?, ?)`
-      ).run(id, name, phone, email, p.id, date, pax, budget, TODAY, TODAY);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Kiran', 'New', ?, ?)`
+      ).run(id, name, phone, email, p.id, date, pax, budget, source, TODAY, TODAY);
 
-      const noteText = 'Enquiry from the website' + (msg ? ': ' + msg : '');
+      const noteParts = [`${source === 'WhatsApp' ? 'WhatsApp package selection' : 'Enquiry from the website'} (${p.name})`];
+      if (aiSummary) noteParts.push('AI Plan: ' + aiSummary);
+      if (msg) noteParts.push(msg);
+      const noteText = noteParts.join(' · ');
       db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(id, 'Just now', noteText);
 
-      waAutoDb(
+      const seasonHint = activeSeason ? ` Great choice for ${activeSeason} season!` : '';
+      const reply = source === 'WhatsApp'
+        ? `Hi ${name.split(' ')[0]}, welcome to ${settings?.agency_name || 'our travel desk'} on WhatsApp!${seasonHint} Here is ${p.name} (${p.nights}N · ${inr(p.price)}/person · ${p.hotel}) for ${pax} traveller${pax > 1 ? 's' : ''} starting ${fd(date)}. Brochure & itinerary link: /#trip/${p.id.toLowerCase()} (Ref: ${id}).`
+        : `Hi ${name.split(' ')[0]}, thank you for your enquiry about ${p.name} for ${pax} traveller${pax > 1 ? 's' : ''}.${seasonHint} Our planner will call you shortly. Reference: ${id}.`;
+
+      waAutoDb(db, name, reply);
+      logActivity(
         db,
-        name,
-        `Hi ${name.split(' ')[0]}, thank you for your enquiry about ${p.name} for ${pax} traveller${pax > 1 ? 's' : ''}. Our planner will call you shortly. Reference: ${id}.`
+        `${source === 'WhatsApp' ? 'WhatsApp package lead' : 'Website enquiry'} from ${name} for ${p.dest}`,
+        source === 'WhatsApp' ? 'message-circle' : 'globe'
       );
-      logActivity(db, `Website enquiry from ${name} for ${p.dest}`, 'globe');
+
+      const waDigits = String(settings?.social?.whatsapp || '918915550142').replace(/\D/g, '');
+      const custText = `Hi ${settings?.agency_name || 'Blue Peak Holidays'}, I selected ${p.name} (${p.nights}N, ${inr(p.price)} pp) for ${pax} travellers on ${date}. Name: ${name}, Phone: ${phone}${aiSummary ? '. ' + aiSummary : ''}. Ref: ${id}`;
+      const waUrl = `https://api.whatsapp.com/send?phone=${waDigits}&text=${encodeURIComponent(custText)}`;
 
       return {
-        id,
-        name,
-        phone,
-        email,
-        pkg: p.id,
-        date,
-        pax,
-        budget,
-        source: 'Website',
-        owner: 'Kiran',
-        status: 'New',
-        follow: TODAY,
-        created: TODAY,
-        notes: [{ d: 'Just now', t: noteText }],
+        waUrl,
+        lead: {
+          id,
+          name,
+          phone,
+          email,
+          pkg: p.id,
+          date,
+          pax,
+          budget,
+          source,
+          owner: 'Kiran',
+          status: 'New',
+          follow: TODAY,
+          created: TODAY,
+          notes: [{ d: 'Just now', t: noteText }],
+        },
       };
     });
 
-    json(res, 201, { lead: result });
+    json(res, 201, result);
   });
 
   router.add('POST', '/api/public/appointments', async (req, res) => {

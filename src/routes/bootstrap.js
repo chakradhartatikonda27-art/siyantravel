@@ -54,13 +54,28 @@ const DEFAULT_SOCIAL = {
   linkedin: 'https://linkedin.com/company/bluepeakholidays',
 };
 
+export const DEFAULT_SEASON = {
+  theme: 'none',
+  effects: true,
+  applyCrm: true,
+  applySite: true,
+};
+
 export function hydrateSettings(row) {
   if (!row) return row;
   let social = {};
+  let season = {};
   try {
     social = JSON.parse(row.social_json || '{}');
   } catch {}
-  return { ...row, social: { ...DEFAULT_SOCIAL, ...social } };
+  try {
+    season = JSON.parse(row.season_json || '{}');
+  } catch {}
+  return {
+    ...row,
+    social: { ...DEFAULT_SOCIAL, ...social },
+    season: { ...DEFAULT_SEASON, ...season },
+  };
 }
 
 export function loadFullState(db) {

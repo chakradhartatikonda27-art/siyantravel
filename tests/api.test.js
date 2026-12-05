@@ -85,7 +85,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v8/);
+    assert.match(sw.text, /yatralane-shell-v9/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -656,5 +656,84 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal((await req('DELETE', `/api/settings/branches/${brId}`, undefined, ownerToken)).status, 409);
     assert.equal((await req('DELETE', `/api/settings/team/${brStaff.data.member.id}`, undefined, ownerToken)).status, 200);
     assert.equal((await req('DELETE', `/api/settings/branches/${brId}`, undefined, ownerToken)).status, 200);
+  });
+
+  it('supports optional seasonal themes (Owner/Manager), WhatsApp package leads, and AI Travel Planner', async () => {
+    // 1. Default season is 'none' (Classic UI preserved)
+    const pubBoot = await req('GET', '/api/public/bootstrap');
+    assert.equal(pubBoot.status, 200);
+    assert.equal(pubBoot.data.settings.season.theme, 'none');
+
+    // 2. Sales manager and Owner can update seasonal theme; Accountant gets 403
+    const accForbidden = await req('PATCH', '/api/workspace/season', { theme: 'winter' }, accountantToken);
+    assert.equal(accForbidden.status, 403);
+
+    const mgrLogin = await req('POST', '/api/auth/login', { email: 'kiran@bluepeak.example', password: 'demo123' });
+    assert.equal(mgrLogin.status, 200);
+    const mgrToken = mgrLogin.data.token;
+
+    const winterSet = await req('PATCH', '/api/workspace/season', {
+      theme: 'winter',
+      effects: true,
+      applyCrm: true,
+      applySite: true,
+    }, mgrToken);
+    assert.equal(winterSet.status, 200);
+    assert.equal(winterSet.data.settings.season.theme, 'winter');
+
+    const pubAfter = await req('GET', '/api/public/bootstrap');
+    assert.equal(pubAfter.data.settings.season.theme, 'winter');
+
+    // Reset back to 'none' cleanly
+    const resetTheme = await req('PATCH', '/api/workspace/season', { theme: 'none' }, ownerToken);
+    assert.equal(resetTheme.status, 200);
+    assert.equal(resetTheme.data.settings.season.theme, 'none');
+
+    // 3. Automated WhatsApp package selection -> WhatsApp Lead + CRM Inbox reply + waUrl
+    const waEnq = await req('POST', '/api/public/enquiries', {
+      name: 'Siddharth Rao',
+      phone: '9848022334',
+      pkg: 'P2',
+      pax: 2,
+      source: 'WhatsApp',
+      msg: 'Looking for snowfall dates',
+    });
+    assert.equal(waEnq.status, 201);
+    assert.equal(waEnq.data.lead.source, 'WhatsApp');
+    assert.match(waEnq.data.waUrl, /^https:\/\/api\.whatsapp\.com\/send\?/);
+
+    const crmAfter = await req('GET', '/api/bootstrap', undefined, ownerToken);
+    assert.ok(crmAfter.data.CONV.some((c) => c.name === 'Siddharth Rao' && c.ch === 'WhatsApp'));
+
+    // 4. AI Travel Planner (public & CRM) + saving AI itinerary as a custom package
+    const aiPub = await req('POST', '/api/public/ai-plan', {
+      season: 'christmas',
+      mood: 'Snow & Mountains',
+      budget: 24000,
+      nights: 4,
+      pax: 2,
+      from: 'Hyderabad',
+      notes: 'honeymoon snow',
+    });
+    assert.equal(aiPub.status, 200);
+    assert.ok(aiPub.data.plan.destinations.length >= 2);
+    assert.ok(aiPub.data.plan.budgetBreakdown.items.length === 5);
+    assert.equal(aiPub.data.plan.itinerary.days.length, 5);
+
+    const aiPkg = await req('POST', '/api/packages', {
+      name: aiPub.data.plan.itinerary.packageTitle,
+      dest: aiPub.data.plan.itinerary.dest,
+      from: aiPub.data.plan.itinerary.from,
+      nights: aiPub.data.plan.itinerary.nights,
+      price: aiPub.data.plan.itinerary.price,
+      region: aiPub.data.plan.itinerary.region,
+      hotel: aiPub.data.plan.itinerary.hotel,
+      transport: aiPub.data.plan.itinerary.transport,
+      meals: aiPub.data.plan.itinerary.meals,
+      days: aiPub.data.plan.itinerary.days,
+    }, ownerToken);
+    assert.equal(aiPkg.status, 201);
+    assert.equal(aiPkg.data.pkg.days.length, 5);
+    assert.equal((await req('DELETE', `/api/packages/${aiPkg.data.pkg.id}`, undefined, ownerToken)).status, 200);
   });
 });

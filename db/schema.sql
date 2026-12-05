@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS workspace_settings (
   plan_name TEXT NOT NULL DEFAULT 'Growth plan',
   plan_seats INTEGER NOT NULL DEFAULT 10,
   social_json TEXT NOT NULL DEFAULT '{}',
+  season_json TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

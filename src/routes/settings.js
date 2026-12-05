@@ -180,6 +180,33 @@ export function registerSettingsRoutes(router) {
   );
 
   router.add(
+    'PATCH',
+    '/api/workspace/season',
+    async (req, res, { user }) => {
+      const b = await readBody(req);
+      const VALID = ['none', 'winter', 'christmas', 'newyear', 'summer', 'monsoon', 'festive'];
+      const theme = VALID.includes(String(b.theme || '').toLowerCase()) ? String(b.theme).toLowerCase() : 'none';
+      const settings = withTransaction((db) => {
+        const cur = hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
+        const nextSeason = {
+          theme,
+          effects: b.effects !== undefined ? !!b.effects : (cur?.season?.effects ?? true),
+          applyCrm: b.applyCrm !== undefined ? !!b.applyCrm : (cur?.season?.applyCrm ?? true),
+          applySite: b.applySite !== undefined ? !!b.applySite : (cur?.season?.applySite ?? true),
+        };
+        db.prepare("UPDATE workspace_settings SET season_json = ?, updated_at = datetime('now') WHERE id = 1").run(
+          JSON.stringify(nextSeason)
+        );
+        logAudit(db, user.n, `Set optional seasonal theme to ${theme}`, 'Theme');
+        logActivity(db, theme === 'none' ? `${user.n} turned off seasonal theme` : `${user.n} activated ${theme} theme`, 'sparkles');
+        return hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
+      });
+      json(res, 200, { settings });
+    },
+    { perm: ['workspace', 'marketing'] }
+  );
+
+  router.add(
     'POST',
     '/api/settings/team',
     async (req, res, { user }) => {

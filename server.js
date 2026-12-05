@@ -21,6 +21,7 @@ import { registerBillingRoutes } from './src/routes/billing.js';
 import { registerMarketingRoutes } from './src/routes/marketing.js';
 import { registerCommunicationRoutes } from './src/routes/communication.js';
 import { registerSettingsRoutes } from './src/routes/settings.js';
+import { registerAiRoutes } from './src/routes/ai.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -92,6 +93,7 @@ export function createRequestHandler({ seed = true } = {}) {
   registerMarketingRoutes(router);
   registerCommunicationRoutes(router);
   registerSettingsRoutes(router);
+  registerAiRoutes(router);
 
   return async (req, res) => {
     try {
