@@ -85,7 +85,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v3/);
+    assert.match(sw.text, /yatralane-shell-v4/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
