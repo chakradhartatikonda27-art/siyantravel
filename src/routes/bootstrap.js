@@ -33,6 +33,13 @@ export function loadPackages(db) {
     inc: JSON.parse(p.inc_json),
     exc: JSON.parse(p.exc_json),
     img: p.image_url || '',
+    gallery: (() => {
+      let g = [];
+      try {
+        g = JSON.parse(p.gallery_json || '[]');
+      } catch {}
+      return [...new Set([p.image_url, ...(Array.isArray(g) ? g : [])].filter(Boolean))];
+    })(),
     custom: !!p.custom,
     days: daysByPkg.get(p.id) || [],
   }));

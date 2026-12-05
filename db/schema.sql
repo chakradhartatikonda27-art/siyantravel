@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS packages (
   inc_json TEXT NOT NULL,
   exc_json TEXT NOT NULL,
   image_url TEXT NOT NULL DEFAULT '',
+  gallery_json TEXT NOT NULL DEFAULT '[]',
   custom INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

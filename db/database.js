@@ -21,6 +21,9 @@ export function getDb() {
   if (!pkgCols.some((c) => c.name === 'image_url')) {
     _db.exec("ALTER TABLE packages ADD COLUMN image_url TEXT NOT NULL DEFAULT '';");
   }
+  if (!pkgCols.some((c) => c.name === 'gallery_json')) {
+    _db.exec("ALTER TABLE packages ADD COLUMN gallery_json TEXT NOT NULL DEFAULT '[]';");
+  }
   const docCols = _db.prepare("PRAGMA table_info('customer_docs')").all();
   if (!docCols.some((c) => c.name === 'file_path')) {
     _db.exec("ALTER TABLE customer_docs ADD COLUMN file_path TEXT NOT NULL DEFAULT '';");

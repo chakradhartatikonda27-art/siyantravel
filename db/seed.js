@@ -87,6 +87,11 @@ export function seedDatabase({ force = false } = {}) {
         id: 'P1', name: 'Manali Snow Escape', dest: 'Manali', region: 'Domestic', nights: 5, from: 'Delhi',
         price: 18500, cost: 13200, art: 'hill', hue: 212, scene: 'snow',
         img: 'https://images.unsplash.com/photo-1685795361557-7842f41c8977?auto=format&fit=crop&w=1200&q=80',
+        gallery: [
+          'https://images.unsplash.com/photo-1597167231350-d057a45dc868?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1606667544139-81e47935d769?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1616942986550-ea6469c08530?auto=format&fit=crop&w=1200&q=80',
+        ],
         hotel: 'Snow Valley Resorts', transport: 'Volvo AC bus and private cab', meals: 'Breakfast and dinner',
         inc: ['Volvo tickets Delhi to Manali and back', '4 nights hotel stay', 'Solang and Atal Tunnel sightseeing', 'Tour coordinator'],
         exc: ['Paragliding and ropeway tickets', 'Lunch', 'Personal expenses'],
@@ -103,6 +108,11 @@ export function seedDatabase({ force = false } = {}) {
         id: 'P2', name: 'Kashmir Paradise', dest: 'Kashmir', region: 'Domestic', nights: 6, from: 'Srinagar',
         price: 27900, cost: 20400, art: 'hill', hue: 165, scene: 'lake',
         img: 'https://images.unsplash.com/photo-1768147765107-5eef8e032a62?auto=format&fit=crop&w=1200&q=80',
+        gallery: [
+          'https://images.unsplash.com/photo-1666545382227-4b12f19f49e6?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1666545380435-d25d4ee80d25?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1666513305469-3d398be22716?auto=format&fit=crop&w=1200&q=80',
+        ],
         hotel: 'Dal View Houseboats', transport: 'Private cab', meals: 'Breakfast and dinner',
         inc: ['1 night houseboat, 5 nights hotel', 'Shikara ride on Dal Lake', 'All transfers by private cab', 'Gulmarg, Sonamarg and Pahalgam day trips'],
         exc: ['Flights', 'Gondola tickets', 'Pony rides'],
@@ -120,6 +130,11 @@ export function seedDatabase({ force = false } = {}) {
         id: 'P3', name: 'Ooty Hills Retreat', dest: 'Ooty', region: 'Domestic', nights: 3, from: 'Coimbatore',
         price: 11500, cost: 7900, art: 'hill', hue: 130, scene: 'tea',
         img: 'https://images.unsplash.com/photo-1491497895121-1334fc14d8c9?auto=format&fit=crop&w=1200&q=80',
+        gallery: [
+          'https://images.unsplash.com/photo-1593335663758-4da70281a917?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1455157823797-3019317cbcf0?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1674498260932-6f7d8eed6d9f?auto=format&fit=crop&w=1200&q=80',
+        ],
         hotel: 'Nilgiri Greens Hotel', transport: 'Tempo traveller', meals: 'Breakfast and dinner',
         inc: ['3 nights hotel stay', 'Toy train ride to Coonoor', 'Pykara and Botanical Garden visits'],
         exc: ['Train or flight to Coimbatore', 'Boating charges', 'Lunch'],
@@ -134,6 +149,11 @@ export function seedDatabase({ force = false } = {}) {
         id: 'P4', name: 'Kodaikanal Weekend', dest: 'Kodaikanal', region: 'Domestic', nights: 2, from: 'Madurai',
         price: 8900, cost: 6100, art: 'hill', hue: 95, scene: 'forest',
         img: 'https://images.unsplash.com/photo-1692718679610-51e5fbfa2646?auto=format&fit=crop&w=1200&q=80',
+        gallery: [
+          'https://images.unsplash.com/photo-1564450458457-c79c95d9eb5a?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1477322524744-0eece9e79640?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1634023233766-0c16b151bfb0?auto=format&fit=crop&w=1200&q=80',
+        ],
         hotel: 'Kodai Lake Stay', transport: 'Tempo traveller', meals: 'Breakfast',
         inc: ['2 nights lake-side stay', 'Pillar Rocks and Guna Caves tour', 'Transfers from Madurai'],
         exc: ['Boating and cycling', 'Lunch and dinner'],
@@ -147,6 +167,11 @@ export function seedDatabase({ force = false } = {}) {
         id: 'P5', name: 'Malaysia Highlights', dest: 'Malaysia', region: 'International', nights: 5, from: 'Hyderabad',
         price: 54000, cost: 41500, art: 'city', hue: 28, scene: 'city',
         img: 'https://images.unsplash.com/photo-1596422846543-75c6fc197f07?auto=format&fit=crop&w=1200&q=80',
+        gallery: [
+          'https://images.unsplash.com/flagged/photo-1560505455-11cee7a131b0?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1585747477409-05cf42dc112b?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1521216760840-da6be34978f4?auto=format&fit=crop&w=1200&q=80',
+        ],
         hotel: '4-star city hotels', transport: 'Flights and private coach', meals: 'Breakfast',
         inc: ['Return flights from Hyderabad', 'Visa assistance', 'Kuala Lumpur, Genting and Langkawi stays', 'Airport transfers'],
         exc: ['Visa fee', 'Lunch and dinner', 'Travel insurance'],
@@ -163,6 +188,11 @@ export function seedDatabase({ force = false } = {}) {
         id: 'P6', name: 'Thailand Beach Trail', dest: 'Thailand', region: 'International', nights: 5, from: 'Hyderabad',
         price: 46500, cost: 35200, art: 'beach', hue: 190, scene: 'beach',
         img: 'https://images.unsplash.com/photo-1676220022985-f8de09546464?auto=format&fit=crop&w=1200&q=80',
+        gallery: [
+          'https://images.unsplash.com/photo-1552465011-b4e21bf6e79a?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1534008897995-27a23e859048?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1589394815804-964ed0be2eb5?auto=format&fit=crop&w=1200&q=80',
+        ],
         hotel: 'Beach resorts in Phuket and Krabi', transport: 'Flights, speedboat and coach', meals: 'Breakfast',
         inc: ['Return flights from Hyderabad', '3 nights Phuket, 2 nights Krabi', 'Phi Phi and 4 Islands tours', 'Visa on arrival guidance'],
         exc: ['National park fees', 'Lunch and dinner', 'Travel insurance'],
@@ -178,8 +208,8 @@ export function seedDatabase({ force = false } = {}) {
     ];
 
     const insertPkg = tx.prepare(
-      `INSERT INTO packages (id, name, dest, region, nights, from_loc, price, cost, art, hue, scene, hotel, transport, meals, inc_json, exc_json, image_url, custom)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+      `INSERT INTO packages (id, name, dest, region, nights, from_loc, price, cost, art, hue, scene, hotel, transport, meals, inc_json, exc_json, image_url, gallery_json, custom)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
     );
     const insertDay = tx.prepare(
       `INSERT INTO package_days (package_id, sort_order, title, location, acts_json, meals)
@@ -189,7 +219,7 @@ export function seedDatabase({ force = false } = {}) {
       insertPkg.run(
         p.id, p.name, p.dest, p.region, p.nights, p.from, p.price, p.cost,
         p.art, p.hue, p.scene, p.hotel, p.transport, p.meals,
-        JSON.stringify(p.inc), JSON.stringify(p.exc), p.img
+        JSON.stringify(p.inc), JSON.stringify(p.exc), p.img, JSON.stringify(p.gallery || [])
       );
       p.days.forEach((d, idx) => {
         insertDay.run(p.id, idx, d.t, d.loc, JSON.stringify(d.acts), d.meals);

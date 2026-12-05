@@ -85,7 +85,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v6/);
+    assert.match(sw.text, /yatralane-shell-v7/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -124,6 +124,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal(boot.status, 200);
     assert.equal(boot.data.P.length, 6);
     assert.ok(boot.data.P.every((p) => p.img && p.img.startsWith('https://images.unsplash.com/')));
+    assert.ok(boot.data.P.every((p) => Array.isArray(p.gallery) && p.gallery.length >= 4));
     assert.equal(boot.data.L.length, 15);
     assert.equal(boot.data.C.length, 8);
     assert.equal(boot.data.D.length, 8);
@@ -221,7 +222,17 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     const copyPkg = await req('POST', '/api/packages/P1/copy', {}, ownerToken);
     assert.equal(copyPkg.status, 201);
     assert.ok(copyPkg.data.pkg.img.startsWith('https://images.unsplash.com/'));
+    assert.ok(copyPkg.data.pkg.gallery.length >= 4);
     const customId = copyPkg.data.pkg.id;
+
+    const editPkg = await req('PATCH', `/api/packages/${customId}`, {
+      price: 19900,
+      hotel: 'Cedar Wood Resort',
+      gallery: ['https://images.unsplash.com/photo-1597167231350-d057a45dc868?auto=format&fit=crop&w=1200&q=80'],
+    }, ownerToken);
+    assert.equal(editPkg.status, 200);
+    assert.equal(editPkg.data.pkg.price, 19900);
+    assert.equal(editPkg.data.pkg.hotel, 'Cedar Wood Resort');
 
     const reordered = await req('PUT', `/api/packages/${customId}/days/reorder`, { from: 0, to: 1 }, ownerToken);
     assert.equal(reordered.status, 200);

@@ -31,12 +31,19 @@ export function registerPackageRoutes(router) {
           ? 'https://images.unsplash.com/photo-1676220022985-f8de09546464?auto=format&fit=crop&w=1200&q=80'
           : 'https://images.unsplash.com/photo-1692718679610-51e5fbfa2646?auto=format&fit=crop&w=1200&q=80';
         const img = String(b.img || '').trim() || fallbackImg;
+        const rawGal = Array.isArray(b.gallery)
+          ? b.gallery
+          : String(b.gallery || '').split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+        const gallery = rawGal.length ? rawGal : [
+          'https://images.unsplash.com/photo-1507061549437-b86e34070cb4?auto=format&fit=crop&w=1200&q=80',
+          'https://images.unsplash.com/photo-1739191758500-1b81fe5430a2?auto=format&fit=crop&w=1200&q=80',
+        ];
         const inc = ['Stay', 'Transfers'];
         const exc = ['Personal expenses'];
         db.prepare(
-          `INSERT INTO packages (id, name, dest, region, nights, from_loc, price, cost, art, hue, scene, hotel, transport, meals, inc_json, exc_json, image_url, custom)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'hill', 250, ?, ?, 'To be decided', 'Breakfast', ?, ?, ?, 1)`
-        ).run(id, name, dest, region, nights, from, price, cost, scene, hotel, JSON.stringify(inc), JSON.stringify(exc), img);
+          `INSERT INTO packages (id, name, dest, region, nights, from_loc, price, cost, art, hue, scene, hotel, transport, meals, inc_json, exc_json, image_url, gallery_json, custom)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'hill', 250, ?, ?, 'To be decided', 'Breakfast', ?, ?, ?, ?, 1)`
+        ).run(id, name, dest, region, nights, from, price, cost, scene, hotel, JSON.stringify(inc), JSON.stringify(exc), img, JSON.stringify(gallery));
 
         const insertDay = db.prepare(
           'INSERT INTO package_days (package_id, sort_order, title, location, acts_json, meals) VALUES (?, ?, ?, ?, ?, ?)'
@@ -62,11 +69,11 @@ export function registerPackageRoutes(router) {
         if (!src) throw new HttpError(404, 'Package not found');
         const id = nextTableId(db, 'packages', 'id', 'P', 1);
         db.prepare(
-          `INSERT INTO packages (id, name, dest, region, nights, from_loc, price, cost, art, hue, scene, hotel, transport, meals, inc_json, exc_json, image_url, custom)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+          `INSERT INTO packages (id, name, dest, region, nights, from_loc, price, cost, art, hue, scene, hotel, transport, meals, inc_json, exc_json, image_url, gallery_json, custom)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
         ).run(
           id, src.name + ' (custom copy)', src.dest, src.region, src.nights, src.from_loc, src.price, src.cost,
-          src.art, src.hue, src.scene, src.hotel, src.transport, src.meals, src.inc_json, src.exc_json, src.image_url || ''
+          src.art, src.hue, src.scene, src.hotel, src.transport, src.meals, src.inc_json, src.exc_json, src.image_url || '', src.gallery_json || '[]'
         );
         const days = db.prepare('SELECT * FROM package_days WHERE package_id = ? ORDER BY sort_order ASC').all(params.id);
         const insertDay = db.prepare(
@@ -78,6 +85,38 @@ export function registerPackageRoutes(router) {
         return getPkg(db, id);
       });
       json(res, 201, { pkg: copy });
+    },
+    { perm: 'packages' }
+  );
+
+  router.add(
+    'PATCH',
+    '/api/packages/:id',
+    async (req, res, { params }) => {
+      const b = await readBody(req);
+      const pkg = withTransaction((db) => {
+        const cur = db.prepare('SELECT * FROM packages WHERE id = ?').get(params.id);
+        if (!cur) throw new HttpError(404, 'Package not found');
+        const name = b.name !== undefined ? String(b.name).trim() || cur.name : cur.name;
+        const price = b.price !== undefined && Number(b.price) > 0 ? Number(b.price) : cur.price;
+        const cost = b.cost !== undefined && Number(b.cost) >= 0 ? Number(b.cost) : cur.cost;
+        const hotel = b.hotel !== undefined ? String(b.hotel).trim() || cur.hotel : cur.hotel;
+        const transport = b.transport !== undefined ? String(b.transport).trim() || cur.transport : cur.transport;
+        const meals = b.meals !== undefined ? String(b.meals).trim() || cur.meals : cur.meals;
+        const img = b.img !== undefined ? String(b.img).trim() : cur.image_url;
+        let galleryJson = cur.gallery_json || '[]';
+        if (b.gallery !== undefined) {
+          const arr = Array.isArray(b.gallery)
+            ? b.gallery
+            : String(b.gallery || '').split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+          galleryJson = JSON.stringify(arr);
+        }
+        db.prepare(
+          `UPDATE packages SET name = ?, price = ?, cost = ?, hotel = ?, transport = ?, meals = ?, image_url = ?, gallery_json = ? WHERE id = ?`
+        ).run(name, price, cost, hotel, transport, meals, img, galleryJson, params.id);
+        return getPkg(db, params.id);
+      });
+      json(res, 200, { pkg });
     },
     { perm: 'packages' }
   );
