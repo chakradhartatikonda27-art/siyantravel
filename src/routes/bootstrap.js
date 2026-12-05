@@ -38,8 +38,26 @@ export function loadPackages(db) {
   }));
 }
 
+const DEFAULT_SOCIAL = {
+  whatsapp: '918915550142',
+  instagram: 'https://instagram.com/bluepeakholidays',
+  youtube: 'https://youtube.com/@bluepeakholidays',
+  facebook: 'https://facebook.com/bluepeakholidays',
+  x: 'https://x.com/bluepeaktravel',
+  linkedin: 'https://linkedin.com/company/bluepeakholidays',
+};
+
+export function hydrateSettings(row) {
+  if (!row) return row;
+  let social = {};
+  try {
+    social = JSON.parse(row.social_json || '{}');
+  } catch {}
+  return { ...row, social: { ...DEFAULT_SOCIAL, ...social } };
+}
+
 export function loadFullState(db) {
-  const settings = db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get();
+  const settings = hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
   const branches = db.prepare('SELECT * FROM branches ORDER BY id ASC').all();
   const users = db
     .prepare('SELECT id, name, role, icon, email, branch, access_json, description, status FROM users ORDER BY id ASC')
@@ -255,7 +273,7 @@ export function loadFullState(db) {
 export function registerBootstrapRoutes(router) {
   router.add('GET', '/api/public/bootstrap', (_req, res) => {
     const db = getDb();
-    const settings = db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get();
+    const settings = hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
     const P = loadPackages(db);
     const D = db
       .prepare('SELECT id, pkg_id AS pkg, start_date AS start, capacity AS cap, coordinator AS coord, waitlist AS wait FROM departures')

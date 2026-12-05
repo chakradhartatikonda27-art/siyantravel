@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS workspace_settings (
   gst_number TEXT NOT NULL DEFAULT '37ABCDE1234F1Z5',
   plan_name TEXT NOT NULL DEFAULT 'Growth plan',
   plan_seats INTEGER NOT NULL DEFAULT 10,
+  social_json TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

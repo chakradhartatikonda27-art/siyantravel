@@ -1,6 +1,7 @@
 import { withTransaction } from '../../db/database.js';
 import { hashPassword } from '../auth.js';
 import { addDays, HttpError, inr, json, logActivity, logAudit, readBody, TODAY, waAutoDb } from '../helpers.js';
+import { hydrateSettings } from './bootstrap.js';
 
 const ROLE_PRESETS = {
   Owner: {
@@ -149,18 +150,29 @@ export function registerSettingsRoutes(router) {
       const agency = String(b.agency_name || '').trim();
       const phone = String(b.support_phone || '').trim();
       const gst = String(b.gst_number || '').trim();
+      const hasSocial = b.social && typeof b.social === 'object';
       if (!agency) throw new HttpError(400, 'Agency name cannot be empty');
       const settings = withTransaction((db) => {
+        const cur = db.prepare('SELECT social_json FROM workspace_settings WHERE id = 1').get();
+        let nextSocial = cur?.social_json || '{}';
+        if (hasSocial) {
+          const clean = {};
+          for (const k of ['whatsapp', 'instagram', 'youtube', 'facebook', 'x', 'linkedin']) {
+            if (b.social[k] !== undefined) clean[k] = String(b.social[k]).trim();
+          }
+          nextSocial = JSON.stringify(clean);
+        }
         db.prepare(
           `UPDATE workspace_settings
            SET agency_name = ?,
                support_phone = COALESCE(NULLIF(?, ''), support_phone),
                gst_number = COALESCE(NULLIF(?, ''), gst_number),
+               social_json = ?,
                updated_at = datetime('now')
            WHERE id = 1`
-        ).run(agency, phone, gst);
+        ).run(agency, phone, gst, nextSocial);
         logAudit(db, user.n, 'Updated agency settings', agency);
-        return db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get();
+        return hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
       });
       json(res, 200, { settings });
     },

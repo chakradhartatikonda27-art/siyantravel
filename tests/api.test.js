@@ -85,7 +85,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v5/);
+    assert.match(sw.text, /yatralane-shell-v6/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -278,13 +278,20 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
       agency_name: 'Blue Peak Holidays Pvt Ltd',
       support_phone: '0891 555 9999',
       gst_number: '37ABCDE1234F1Z9',
+      social: {
+        whatsapp: '918915559999',
+        instagram: 'https://instagram.com/bluepeak_official',
+        youtube: 'https://youtube.com/@bluepeak_official',
+      },
     }, ownerToken);
     assert.equal(ws.status, 200);
     assert.equal(ws.data.settings.agency_name, 'Blue Peak Holidays Pvt Ltd');
+    assert.equal(ws.data.settings.social.youtube, 'https://youtube.com/@bluepeak_official');
 
     const finalBoot = await req('GET', '/api/bootstrap', undefined, ownerToken);
     assert.equal(finalBoot.status, 200);
     assert.equal(finalBoot.data.settings.agency_name, 'Blue Peak Holidays Pvt Ltd');
+    assert.ok(finalBoot.data.CH.some((c) => c.k === 'YouTube'));
     assert.ok(finalBoot.data.INV.some((i) => i.cust === 'Sumanth P'));
     assert.ok(finalBoot.data.CPN.some((c) => c.code === 'WINTER15'));
   });

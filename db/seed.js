@@ -38,9 +38,17 @@ export function seedDatabase({ force = false } = {}) {
     }
 
     // 1. Workspace settings & branches
+    const defaultSocial = {
+      whatsapp: '918915550142',
+      instagram: 'https://instagram.com/bluepeakholidays',
+      youtube: 'https://youtube.com/@bluepeakholidays',
+      facebook: 'https://facebook.com/bluepeakholidays',
+      x: 'https://x.com/bluepeaktravel',
+      linkedin: 'https://linkedin.com/company/bluepeakholidays',
+    };
     tx.prepare(
-      `INSERT INTO workspace_settings (id, agency_name, support_phone, support_email, office_address, gst_number, plan_name, plan_seats)
-       VALUES (1, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO workspace_settings (id, agency_name, support_phone, support_email, office_address, gst_number, plan_name, plan_seats, social_json)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       'Blue Peak Holidays',
       '0891 555 0142',
@@ -48,7 +56,8 @@ export function seedDatabase({ force = false } = {}) {
       'Dwaraka Nagar, Visakhapatnam',
       '37ABCDE1234F1Z5',
       'Growth plan',
-      10
+      10,
+      JSON.stringify(defaultSocial)
     );
 
     const insertBranch = tx.prepare('INSERT INTO branches (name, location, member_count) VALUES (?, ?, ?)');
@@ -451,7 +460,8 @@ export function seedDatabase({ force = false } = {}) {
 
     // 15. Marketing channels, pool, templates, campaigns, opt-outs, coupons
     const CH = [
-      ['Instagram', 'instagram', 'Direct messages, story replies and lead ads', 12000],
+      ['Instagram', 'instagram', 'Direct messages, reels and lead ads', 12000],
+      ['YouTube', 'youtube', 'Shorts, travel vlogs and video enquiry links', 6000],
       ['Facebook', 'facebook', 'Page messages and lead ads', 8000],
       ['WhatsApp', 'message-circle', 'Chats on your business number', 0],
       ['Google', 'search', 'Google Ads lead forms and Business Profile calls', 15000],
@@ -463,6 +473,8 @@ export function seedDatabase({ force = false } = {}) {
     const POOL = [
       ['Ritika Sharma', '98480 77001', 'P6', 2, 'Instagram', 'Instagram DM: What is the price for Thailand in February?'],
       ['Deepa Nair', '98480 77002', 'P4', 4, 'Instagram', 'Story reply: Kodaikanal weekend cost for 4?'],
+      ['Karthik Reddy', '98480 77007', 'P1', 4, 'YouTube', 'YouTube Manali Vlog comment: Share January batch dates & cost'],
+      ['Sonia Gupta', '98480 77008', 'P6', 2, 'YouTube', 'YouTube Shorts enquiry link: Thailand honeymoon package for 2'],
       ['Ajay Varma', '98480 77003', 'P2', 5, 'Google', 'Google Ads lead form: Kashmir family trip in January'],
       ['Mahesh Patnaik', '98480 77004', 'P5', 2, 'Google', 'Call from Google Business Profile about Malaysia'],
       ['Bindu Rao', '98480 77005', 'P3', 3, 'WhatsApp', 'WhatsApp: Please send Ooty package details'],

@@ -28,6 +28,16 @@ export function getDb() {
     _db.exec("ALTER TABLE customer_docs ADD COLUMN mime_type TEXT NOT NULL DEFAULT '';");
     _db.exec("ALTER TABLE customer_docs ADD COLUMN expiry_date TEXT NOT NULL DEFAULT '';");
   }
+  const wsCols = _db.prepare("PRAGMA table_info('workspace_settings')").all();
+  if (!wsCols.some((c) => c.name === 'social_json')) {
+    _db.exec("ALTER TABLE workspace_settings ADD COLUMN social_json TEXT NOT NULL DEFAULT '{}';");
+  }
+  const chCount = _db.prepare('SELECT COUNT(*) AS cnt FROM lead_channels').get().cnt;
+  if (chCount > 0) {
+    _db.prepare(
+      "INSERT OR IGNORE INTO lead_channels (key, icon, description, spend, enabled) VALUES ('YouTube', 'youtube', 'Shorts, travel vlogs and video enquiry links', 6000, 1)"
+    ).run();
+  }
   return _db;
 }
 
