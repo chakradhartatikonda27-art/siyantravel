@@ -78,6 +78,17 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     const js = await req('GET', '/app.js');
     assert.equal(js.status, 200);
     assert.match(js.text, /api\/bootstrap/);
+
+    const manifest = await req('GET', '/manifest.webmanifest');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.data.display, 'standalone');
+
+    const sw = await req('GET', '/sw.js');
+    assert.equal(sw.status, 200);
+    assert.match(sw.text, /yatralane-shell-v1/);
+
+    const icon = await req('GET', '/icons/icon-192.png');
+    assert.equal(icon.status, 200);
   });
 
   it('provides demo accounts and enforces authentication + RBAC', async () => {

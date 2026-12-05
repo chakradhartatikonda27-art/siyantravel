@@ -32,6 +32,8 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.ico': 'image/x-icon',
 };
 
@@ -133,7 +135,11 @@ export function createRequestHandler({ seed = true } = {}) {
         filePath = path.join(PUBLIC_DIR, 'index.html');
       }
       const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      const hdrs = { 'Content-Type': MIME[ext] || 'application/octet-stream' };
+      if (relPath === 'sw.js' || relPath === 'manifest.webmanifest') {
+        hdrs['Cache-Control'] = 'no-cache';
+      }
+      res.writeHead(200, hdrs);
       fs.createReadStream(filePath).pipe(res);
     } catch (err) {
       if (err instanceof HttpError) {

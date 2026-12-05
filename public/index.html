@@ -2,7 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" id="metaTheme" content="#0B2E37">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Yatralane">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
 <title>Yatralane Travel CRM</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -11,12 +20,13 @@
 <body>
 <div class="app" id="app">
 <aside class="side" id="side"><div class="brand"><span class="logo"><i data-lucide="compass"></i></span><b>Yatralane</b></div><nav class="nav" id="nav" aria-label="Main"></nav>
-<div class="sfoot"><div class="nav" style="padding:0"><a href="#workspace" data-r="workspace"><i data-lucide="settings"></i><span>Settings</span></a></div><div class="who" id="who"></div></div></aside>
+<div class="sfoot"><div class="nav" style="padding:0"><a href="#website" data-act="site" class="show-m"><i data-lucide="globe"></i><span>Customer website</span></a><a href="#install" data-act="pwaInstall" id="pwaInstSide" hidden><i data-lucide="smartphone"></i><span>Install app</span></a><a href="#workspace" data-r="workspace"><i data-lucide="settings"></i><span>Settings</span></a></div><div class="who" id="who"></div></div></aside>
 <div class="scrim" data-act="nav"></div>
 <div class="right">
 <header class="top">
 <button class="btn icon show-m" data-act="nav" aria-label="Open menu"><i data-lucide="menu"></i></button>
 <button class="btn icon hide-m" data-act="collapse" aria-label="Collapse sidebar"><i data-lucide="panel-left"></i></button>
+<span class="mroute show-m" id="mroute">Yatralane</span>
 <div class="crumb" id="crumb"></div>
 <div class="gs"><i data-lucide="search" class="gsi"></i><input class="inp" id="gs" placeholder="Search customers, leads, bookings, packages" autocomplete="off" aria-label="Search everything"><div class="menu" id="gsr"></div></div>
 <div id="fly"><span></span></div>
