@@ -1,5 +1,6 @@
-import { withTransaction } from '../../db/database.js';
+import { getDb, withTransaction } from '../../db/database.js';
 import { addDays, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
+import { buildSpreadsheetMlExport, sanitizeSheetForClient } from './excel.js';
 
 const ADD = [
   { k: 'ins', n: 'Travel insurance', p: 450, pp: 1 },
@@ -21,9 +22,10 @@ export function registerQuotationRoutes(router) {
   const upsertHandler = async (req, res, { params }) => {
     const b = await readBody(req);
     const name = String(b.name || '').trim();
-    const pax = Number(b.pax || 0);
+    const rawPax = Number(b.pax || 0);
+    const isSheet = b.sheet?.mode === 'sheet' && Array.isArray(b.sheet?.options) && b.sheet.options.length > 0;
     if (!name) throw new HttpError(400, 'Add the customer name first');
-    if (pax < 1) throw new HttpError(400, 'Travellers must be at least 1');
+    if (!isSheet && rawPax < 1) throw new HttpError(400, 'Travellers must be at least 1');
 
     const quote = withTransaction((db) => {
       const pkgId = String(b.pkg || 'P1');
@@ -31,13 +33,17 @@ export function registerQuotationRoutes(router) {
       if (!p) throw new HttpError(404, 'Package not found');
       const addObj = b.add && typeof b.add === 'object' ? b.add : {};
       const disc = Math.max(0, Number(b.disc) || 0);
-      const gst = Number.isFinite(Number(b.gst)) ? Math.max(0, Number(b.gst)) : 5;
+      let gst = Number.isFinite(Number(b.gst)) ? Math.max(0, Number(b.gst)) : 5;
       const terms = String(b.terms || '30% advance to confirm, balance 7 days before travel.');
       const date = String(b.date || addDays(TODAY, 21));
       const phone = String(b.phone || '').trim();
       const status = String(b.status || 'Draft');
       const version = Math.max(1, Number(b.v) || 1);
-      const total = computeQuoteTotal(p.price, pax, addObj, disc, gst);
+      const sheet = isSheet ? sanitizeSheetForClient(b.sheet, rawPax || 2) : { mode: 'package', selectedOpt: 0, options: [] };
+      const activeOpt = isSheet ? sheet.options[sheet.selectedOpt] : null;
+      const pax = activeOpt ? activeOpt.pax : rawPax;
+      if (activeOpt) gst = activeOpt.gstPct;
+      const total = activeOpt ? activeOpt.total : computeQuoteTotal(p.price, pax, addObj, disc, gst);
       const leadId = b.lead || null;
 
       let id = params?.id;
@@ -45,14 +51,14 @@ export function registerQuotationRoutes(router) {
         const existing = db.prepare('SELECT id FROM quotations WHERE id = ?').get(id);
         if (!existing) throw new HttpError(404, 'Quotation not found');
         db.prepare(
-          `UPDATE quotations SET name=?, phone=?, pkg_id=?, pax=?, travel_date=?, add_json=?, disc=?, gst=?, terms=?, total=?, status=?, version=?, created_at=?, lead_id=? WHERE id=?`
-        ).run(name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId, id);
+          `UPDATE quotations SET name=?, phone=?, pkg_id=?, pax=?, travel_date=?, add_json=?, disc=?, gst=?, terms=?, total=?, status=?, version=?, created_at=?, lead_id=?, sheet_json=? WHERE id=?`
+        ).run(name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId, JSON.stringify(sheet), id);
       } else {
         id = nextTableId(db, 'quotations', 'id', 'Q-', 2050);
         db.prepare(
-          `INSERT INTO quotations (id, name, phone, pkg_id, pax, travel_date, add_json, disc, gst, terms, total, status, version, created_at, done, lead_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
-        ).run(id, name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId);
+          `INSERT INTO quotations (id, name, phone, pkg_id, pax, travel_date, add_json, disc, gst, terms, total, status, version, created_at, done, lead_id, sheet_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+        ).run(id, name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId, JSON.stringify(sheet));
       }
 
       if (status === 'Sent') {
@@ -70,7 +76,7 @@ export function registerQuotationRoutes(router) {
 
       return {
         id, name, phone, pkg: pkgId, pax, date, add: addObj, disc, gst, terms, total,
-        status, v: version, d: TODAY, done: false, lead: leadId,
+        status, v: version, d: TODAY, done: false, lead: leadId, sheet,
       };
     });
 
@@ -99,10 +105,29 @@ export function registerQuotationRoutes(router) {
   router.add(
     'POST',
     '/api/quotations/:id/convert',
-    (_req, res, { params }) => {
+    async (req, res, { params, user }) => {
+      const b = await readBody(req).catch(() => ({}));
       const out = withTransaction((db) => {
         const q = db.prepare('SELECT * FROM quotations WHERE id = ?').get(params.id);
         if (!q) throw new HttpError(404, 'Quotation not found');
+
+        let sheet = {};
+        try { sheet = JSON.parse(q.sheet_json || '{}'); } catch {}
+        let bkPax = q.pax;
+        let bkTotal = q.total;
+        let optLabel = '';
+        if (sheet?.mode === 'sheet' && Array.isArray(sheet.options) && sheet.options.length) {
+          const optIdx = Number.isInteger(Number(b.optionIndex))
+            ? Math.max(0, Math.min(sheet.options.length - 1, Number(b.optionIndex)))
+            : (sheet.selectedOpt || 0);
+          sheet.selectedOpt = optIdx;
+          const opt = sheet.options[optIdx];
+          if (opt) {
+            bkPax = Number(opt.pax || q.pax);
+            bkTotal = Number(opt.total || q.total);
+            optLabel = opt.label || '';
+          }
+        }
 
         let cust = db.prepare('SELECT * FROM customers WHERE name = ? LIMIT 1').get(q.name);
         let newCustomer = null;
@@ -133,7 +158,7 @@ export function registerQuotationRoutes(router) {
           const bookedSeats = db
             .prepare("SELECT COALESCE(SUM(pax), 0) AS s FROM bookings WHERE dep_id = ? AND status != 'Cancelled'")
             .get(d.id).s;
-          if (bookedSeats + q.pax <= d.capacity) {
+          if (bookedSeats + bkPax <= d.capacity) {
             matchedDepId = d.id;
             break;
           }
@@ -143,22 +168,75 @@ export function registerQuotationRoutes(router) {
         db.prepare(
           `INSERT INTO bookings (id, cust_id, pkg_id, dep_id, travel_date, pax, total, booked_at, status, refund)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', 0)`
-        ).run(bid, cust.id, q.pkg_id, matchedDepId, q.travel_date, q.pax, q.total, TODAY);
+        ).run(bid, cust.id, q.pkg_id, matchedDepId, q.travel_date, bkPax, bkTotal, TODAY);
 
-        db.prepare("UPDATE quotations SET status = 'Accepted', done = 1 WHERE id = ?").run(q.id);
+        db.prepare("UPDATE quotations SET status = 'Accepted', done = 1, pax = ?, total = ?, sheet_json = ? WHERE id = ?").run(
+          bkPax, bkTotal, JSON.stringify(sheet), q.id
+        );
         db.prepare("UPDATE leads SET status = 'Converted' WHERE name = ?").run(q.name);
-        logActivity(db, `Booking ${bid} created for ${q.name}`, 'ticket');
+        logActivity(db, `Booking ${bid} created for ${q.name}${optLabel ? ' (' + optLabel + ')' : ''}`, 'ticket');
+        logAudit(db, user.n, `Converted quote ${q.id} to ${bid}`, optLabel || q.name);
 
         return {
           booking: {
             id: bid, cust: cust.id, pkg: q.pkg_id, dep: matchedDepId,
-            date: q.travel_date, pax: q.pax, total: q.total, booked: TODAY, status: 'Confirmed', refund: 0, pays: [],
+            date: q.travel_date, pax: bkPax, total: bkTotal, booked: TODAY, status: 'Confirmed', refund: 0, pays: [],
           },
           newCustomer,
+          sheet,
         };
       });
 
       json(res, 201, out);
+    },
+    { perm: 'quotations' }
+  );
+
+  router.add(
+    'GET',
+    '/api/quotations/:id/export-xls',
+    (_req, res, { params }) => {
+      const db = getDb();
+      const q = db.prepare('SELECT * FROM quotations WHERE id = ?').get(params.id);
+      if (!q) throw new HttpError(404, 'Quotation not found');
+      let sheet = {};
+      try { sheet = JSON.parse(q.sheet_json || '{}'); } catch {}
+      if (!sheet?.options?.length) {
+        const pkg = db.prepare('SELECT * FROM packages WHERE id = ?').get(q.pkg_id);
+        const days = db.prepare('SELECT * FROM package_days WHERE package_id = ? ORDER BY sort_order ASC').all(q.pkg_id);
+        sheet = sanitizeSheetForClient({
+          mode: 'sheet',
+          selectedOpt: 0,
+          options: [{
+            label: pkg?.name || 'Package Option',
+            star: 'Standard',
+            pax: q.pax,
+            rooms: Math.ceil(q.pax / 2),
+            marginPct: 0,
+            gstMode: 'gross',
+            gstPct: q.gst,
+            rows: days.map((d, i) => ({
+              day: `Day ${i + 1}`,
+              date: addDays(q.travel_date, i),
+              prog: d.title,
+              city: d.location,
+              hotel: i < days.length - 1 ? (pkg?.hotel || '') : '',
+              room: 'Deluxe',
+              tariff: i === 0 ? Math.round((q.total / (1 + q.gst / 100))) : 0,
+              transport: 0,
+              vehicle: pkg?.transport || '',
+              meal: d.meals,
+            })),
+          }],
+        }, q.pax);
+      }
+      const xml = buildSpreadsheetMlExport(q, sheet);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.ms-excel; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${q.id}-costing.xls"`,
+        'Cache-Control': 'no-store',
+      });
+      res.end(xml);
     },
     { perm: 'quotations' }
   );

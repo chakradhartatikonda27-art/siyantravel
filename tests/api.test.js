@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { PassThrough, Writable } from 'node:stream';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yatralane-test-'));
@@ -85,7 +86,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v9/);
+    assert.match(sw.text, /yatralane-shell-v10/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -735,5 +736,165 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal(aiPkg.status, 201);
     assert.equal(aiPkg.data.pkg.days.length, 5);
     assert.equal((await req('DELETE', `/api/packages/${aiPkg.data.pkg.id}`, undefined, ownerToken)).status, 200);
+  });
+
+  it('supports Excel Costing Sheet multi-option quotes, Rate Cards, margin GST, export, and customer selection', async () => {
+    // 1. Hotel & Vehicle Rate Cards CRUD
+    const rcAdd = await req('POST', '/api/rate-cards', {
+      kind: 'hotel',
+      name: 'Samrat Beach Resort',
+      city: 'Gokarna',
+      category: '4 Star',
+      room_type: 'Sea Facing',
+      meal_plan: 'MAP',
+      tariff: 9400,
+      unit: 'per night',
+    }, ownerToken);
+    assert.equal(rcAdd.status, 201);
+    const rcId = rcAdd.data.rate.id;
+
+    const rcPatch = await req('PATCH', `/api/rate-cards/${rcId}`, { tariff: 9800 }, ownerToken);
+    assert.equal(rcPatch.status, 200);
+    assert.equal(rcPatch.data.rate.tariff, 9800);
+
+    // 2. Multi-option Costing Sheet Quotation (matches uploaded Coastal Karnataka Excel math)
+    const sheetQuote = await req('POST', '/api/quotations', {
+      name: 'COASTAL KARNATAKA · Mrs. Poornima',
+      phone: '9848055112',
+      pkg: 'P1',
+      date: '2027-01-12',
+      status: 'Sent',
+      sheet: {
+        mode: 'sheet',
+        selectedOpt: 0,
+        options: [
+          {
+            label: '4 Star · Innova Crysta',
+            star: '4 Star',
+            pax: 4,
+            rooms: 2,
+            marginPct: 15,
+            gstMode: 'margin',
+            gstPct: 18,
+            roundRule: 'exact',
+            rows: [
+              { day: 'Day 1', date: '2027-01-12', prog: 'Hubballi - Gokarna', city: 'Gokarna', hotel: 'Hotel Om International', room: 'Deluxe', tariff: 8500, transport: 52000, vehicle: 'Innova Crysta', meal: 'CP' },
+              { day: 'Day 2', date: '2027-01-13', prog: 'Gokarna - Murudeshwar', city: 'Murudeshwar', hotel: 'Sri Devi Comforts', room: 'Deluxe', tariff: 6300, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 3', date: '2027-01-14', prog: 'Murudeshwar - Udupi', city: 'Udupi', hotel: 'Sri Durga Paradise', room: 'Deluxe', tariff: 5800, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 4', date: '2027-01-15', prog: 'Udupi - Dharmasthala', city: 'Dharmasthala', hotel: 'Ocean Pearl Ujjire', room: 'Deluxe', tariff: 11200, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 5', date: '2027-01-16', prog: 'Dharmasthala - Kukke', city: 'Kukke', hotel: 'Hotel Rns One', room: 'Deluxe', tariff: 7600, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 6', date: '2027-01-17', prog: 'Kukke - Mangalore', city: 'Mangalore', hotel: 'Hotel Heera International', room: 'Deluxe', tariff: 5200, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 7', date: '2027-01-18', prog: 'Mangalore Departure', city: '', hotel: '', room: '', tariff: 0, transport: 0, vehicle: '', meal: '' },
+            ],
+          },
+          {
+            label: '3 Star · Maharaja Tempo',
+            star: '3 Star',
+            pax: 6,
+            rooms: 3,
+            marginPct: 12,
+            gstMode: 'margin',
+            gstPct: 18,
+            roundRule: 'ceil100',
+            rows: [
+              { day: 'Day 1', date: '2026-03-31', prog: 'Mangalore - Udupi', city: 'Udupi', hotel: 'The Ocean Pearl / Similar', room: 'Deluxe Room', tariff: 11500, transport: 55000, vehicle: 'Maharaja Tempo', meal: 'CP' },
+              { day: 'Day 2', date: '2026-04-01', prog: 'Udupi - Gokarna', city: 'Gokarna', hotel: 'Hotel Om International / Similar', room: 'Deluxe Room', tariff: 12300, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 3', date: '2026-04-02', prog: 'Gokarna - Dharmasthala', city: 'Dharmasthala', hotel: 'Ocean Pearl Ujjire / Similar', room: 'Deluxe Room', tariff: 15200, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 4', date: '2026-04-03', prog: 'Dharmasthala - Mangalore', city: 'Mangalore', hotel: 'Ginger Mangalore / Similar', room: 'Deluxe Room', tariff: 12000, transport: 0, vehicle: '', meal: '' },
+              { day: 'Day 5', date: '2026-04-04', prog: 'Mangalore Departure', city: '', hotel: '', room: '', tariff: 0, transport: 0, vehicle: '', meal: '' },
+            ],
+          },
+        ],
+      },
+    }, ownerToken);
+    assert.equal(sheetQuote.status, 201);
+    const sqId = sheetQuote.data.quote.id;
+    assert.equal(sheetQuote.data.quote.sheet.options[0].total, 113698);
+    assert.equal(sheetQuote.data.quote.sheet.options[0].offerPerAdult, 28425);
+    assert.equal(sheetQuote.data.quote.sheet.options[1].total, 121010);
+    assert.equal(sheetQuote.data.quote.sheet.options[1].offerPerAdult, 20200);
+
+    // 3. Public Customer View strips internal margin/net/tariff fields
+    const pubSq = await req('GET', `/api/public/quotations/${sqId}`);
+    assert.equal(pubSq.status, 200);
+    assert.equal(pubSq.data.quote.sheet.options.length, 2);
+    assert.equal(pubSq.data.quote.sheet.options[0].marginPct, undefined);
+    assert.equal(pubSq.data.quote.sheet.options[0].netCost, undefined);
+    assert.equal(pubSq.data.quote.sheet.options[0].rows[0].tariff, undefined);
+
+    // 4. Customer accepts Option #2 online -> creates booking with 6 pax & ₹121,010
+    const accOpt2 = await req('POST', `/api/public/quotations/${sqId}/accept`, { optionIndex: 1 });
+    assert.equal(accOpt2.status, 200);
+    assert.match(accOpt2.data.bookingId, /^BK-/);
+
+    const bootCheck = await req('GET', '/api/bootstrap', undefined, ownerToken);
+    const createdBk = bootCheck.data.B.find((b) => b.id === accOpt2.data.bookingId);
+    assert.equal(createdBk.pax, 6);
+    assert.equal(createdBk.total, 121010);
+
+    // 5. Excel Export (.xls SpreadsheetML with live formulas)
+    const expXls = await req('GET', `/api/quotations/${sqId}/export-xls`, undefined, ownerToken);
+    assert.equal(expXls.status, 200);
+    assert.match(expXls.text, /<Workbook/);
+    assert.match(expXls.text, /=SUM\(/);
+
+    // 6. Excel (.xlsx) Import test with minimal OOXML archive
+    const makeZip = (files) => {
+      const locals = [];
+      const centrals = [];
+      let offset = 0;
+      for (const [name, content] of files) {
+        const data = Buffer.from(content, 'utf8');
+        const nameBuf = Buffer.from(name, 'utf8');
+        const crc = zlib.crc32(data) >>> 0;
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(data.length, 18);
+        lh.writeUInt32LE(data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        locals.push(lh, nameBuf, data);
+        const cd = Buffer.alloc(46);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt32LE(crc, 16);
+        cd.writeUInt32LE(data.length, 20);
+        cd.writeUInt32LE(data.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        centrals.push(cd, nameBuf);
+        offset += 30 + nameBuf.length + data.length;
+      }
+      const cdBuf = Buffer.concat(centrals);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cdBuf, eocd]);
+    };
+    const xlBuf = makeZip([
+      ['xl/workbook.xml', '<workbook><sheets><sheet name="3 star"/></sheets></workbook>'],
+      ['xl/worksheets/sheet1.xml', `<worksheet><sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>Quote for Mr. Test 2 Adults</t></is></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><t>Day</t></is></c><c r="B2" t="inlineStr"><is><t>Date</t></is></c><c r="C2" t="inlineStr"><is><t>Programme</t></is></c><c r="D2" t="inlineStr"><is><t>Overnight</t></is></c><c r="E2" t="inlineStr"><is><t>Hotel</t></is></c><c r="F2" t="inlineStr"><is><t>Room Type</t></is></c><c r="G2" t="inlineStr"><is><t>Tariff</t></is></c><c r="H2" t="inlineStr"><is><t>Transport</t></is></c><c r="I2" t="inlineStr"><is><t>Vehicle</t></is></c><c r="J2" t="inlineStr"><is><t>Meal Plan</t></is></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>Day 1</t></is></c><c r="B3" t="inlineStr"><is><t>2027-02-01</t></is></c><c r="C3" t="inlineStr"><is><t>Jaipur Arrival</t></is></c><c r="D3" t="inlineStr"><is><t>Jaipur</t></is></c><c r="E3" t="inlineStr"><is><t>Hotel Royal View</t></is></c><c r="F3" t="inlineStr"><is><t>Standard</t></is></c><c r="G3"><v>15000</v></c><c r="H3"><v>8000</v></c><c r="I3" t="inlineStr"><is><t>Ertiga</t></is></c><c r="J3" t="inlineStr"><is><t>CP</t></is></c></row>
+        <row r="5"><c r="F5" t="inlineStr"><is><t>Margin</t></is></c><c r="G5"><v>12</v></c></row>
+        <row r="6"><c r="F6" t="inlineStr"><is><t>GST</t></is></c><c r="G6"><v>18</v></c></row>
+      </sheetData></worksheet>`],
+    ]);
+    const imp = await req('POST', '/api/quotations/import-xlsx', { base64: xlBuf.toString('base64') }, ownerToken);
+    assert.equal(imp.status, 200);
+    assert.equal(imp.data.sheet.options.length, 1);
+    assert.equal(imp.data.sheet.options[0].netCost, 23000);
+    assert.equal(imp.data.sheet.options[0].marginPct, 12);
+
+    // Clean up test booking & rate card
+    assert.equal((await req('DELETE', `/api/bookings/${accOpt2.data.bookingId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/quotations/${sqId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/rate-cards/${rcId}`, undefined, ownerToken)).status, 200);
   });
 });

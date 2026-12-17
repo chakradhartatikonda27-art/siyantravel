@@ -38,6 +38,31 @@ export function getDb() {
   if (!wsCols.some((c) => c.name === 'season_json')) {
     _db.exec("ALTER TABLE workspace_settings ADD COLUMN season_json TEXT NOT NULL DEFAULT '{}';");
   }
+  const qCols = _db.prepare("PRAGMA table_info('quotations')").all();
+  if (!qCols.some((c) => c.name === 'sheet_json')) {
+    _db.exec("ALTER TABLE quotations ADD COLUMN sheet_json TEXT NOT NULL DEFAULT '{}';");
+  }
+  const rcCount = _db.prepare('SELECT COUNT(*) AS cnt FROM rate_cards').get().cnt;
+  if (rcCount === 0) {
+    const insRc = _db.prepare(
+      'INSERT OR IGNORE INTO rate_cards (id, kind, name, city, category, room_type, meal_plan, tariff, unit, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    const seedRc = [
+      ['RC1', 'hotel', 'Hotel Om International', 'Gokarna', '3 Star', 'Deluxe Room', 'CP', 8500, 'per room/night', 'Coastal Karnataka'],
+      ['RC2', 'hotel', 'Sri Devi Comforts', 'Murudeshwar', '3 Star', 'Deluxe', 'CP', 6300, 'per night', 'Near temple beach'],
+      ['RC3', 'hotel', 'Sri Durga Paradise', 'Udupi', '3 Star', 'Deluxe', 'CP', 5800, 'per night', 'Family stay'],
+      ['RC4', 'hotel', 'The Ocean Pearl', 'Udupi', '4 Star', 'Deluxe Room', 'CP', 11500, 'per night', 'Premium city hotel'],
+      ['RC5', 'hotel', 'Ocean Pearl Ujjire', 'Dharmasthala', '4 Star', 'Deluxe Room', 'CP', 11200, 'per night', 'Ujire highway stay'],
+      ['RC6', 'hotel', 'Ginger Mangalore', 'Mangalore', '3 Star', 'Deluxe Room', 'CP', 12000, 'per night', 'Standard corporate stay'],
+      ['RC7', 'hotel', 'Hotel Royal View', 'Jaipur', '3 Star', 'Standard', 'CP', 6500, 'per night', 'Rajasthan circuit'],
+      ['RC8', 'hotel', 'Star Desert Camp', 'Jaisalmer', '3 Star', 'Swiss Tent', 'MAP', 9500, 'per night', 'Sam dunes camp'],
+      ['RC9', 'vehicle', 'Innova Crysta', 'Karnataka / All', 'SUV', '6+1 AC', 'EP', 52000, 'per trip', 'Full coastal loop'],
+      ['RC10', 'vehicle', 'Innova Crysta & Sedan', 'Karnataka / All', 'SUV + Sedan', '10 pax split', 'EP', 62000, 'per trip', 'Twin vehicle fleet'],
+      ['RC11', 'vehicle', 'Maharaja Tempo', 'Karnataka / All', 'Tempo Traveller', '12-14 Seater Pushback', 'EP', 55000, 'per trip', 'Group tour'],
+      ['RC12', 'vehicle', 'Ertiga AC', 'Rajasthan / All', 'MUV', '6 Seater', 'EP', 4200, 'per day', 'City + highway'],
+    ];
+    for (const r of seedRc) insRc.run(...r);
+  }
   const chCount = _db.prepare('SELECT COUNT(*) AS cnt FROM lead_channels').get().cnt;
   if (chCount > 0) {
     _db.prepare(

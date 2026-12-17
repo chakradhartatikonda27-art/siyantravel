@@ -30,7 +30,7 @@ export function seedDatabase({ force = false } = {}) {
         'vendor_expenses', 'vendors', 'booking_payments', 'bookings', 'quotations',
         'departures', 'customer_notes', 'customer_docs', 'customer_travellers',
         'customers', 'lead_notes', 'leads', 'appointments', 'package_days',
-        'packages', 'users', 'branches', 'workspace_settings',
+        'packages', 'rate_cards', 'users', 'branches', 'workspace_settings',
       ];
       for (const tbl of tables) {
         tx.exec(`DELETE FROM ${tbl};`);
@@ -558,6 +558,24 @@ export function seedDatabase({ force = false } = {}) {
     insertAudit.run('Sravani', 'Initialized workspace and team roles', 'Blue Peak Holidays');
     insertAudit.run('Kiran', 'Published Q-2052 quotation v2', 'Q-2052');
     insertAudit.run('Lavanya', 'Recorded payment RC-1017 (₹10,000)', 'BK-1044');
+
+    const insRc = tx.prepare(
+      'INSERT OR IGNORE INTO rate_cards (id, kind, name, city, category, room_type, meal_plan, tariff, unit, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    [
+      ['RC1', 'hotel', 'Hotel Om International', 'Gokarna', '3 Star', 'Deluxe Room', 'CP', 8500, 'per room/night', 'Coastal Karnataka'],
+      ['RC2', 'hotel', 'Sri Devi Comforts', 'Murudeshwar', '3 Star', 'Deluxe', 'CP', 6300, 'per night', 'Near temple beach'],
+      ['RC3', 'hotel', 'Sri Durga Paradise', 'Udupi', '3 Star', 'Deluxe', 'CP', 5800, 'per night', 'Family stay'],
+      ['RC4', 'hotel', 'The Ocean Pearl', 'Udupi', '4 Star', 'Deluxe Room', 'CP', 11500, 'per night', 'Premium city hotel'],
+      ['RC5', 'hotel', 'Ocean Pearl Ujjire', 'Dharmasthala', '4 Star', 'Deluxe Room', 'CP', 11200, 'per night', 'Ujire highway stay'],
+      ['RC6', 'hotel', 'Ginger Mangalore', 'Mangalore', '3 Star', 'Deluxe Room', 'CP', 12000, 'per night', 'Standard corporate stay'],
+      ['RC7', 'hotel', 'Hotel Royal View', 'Jaipur', '3 Star', 'Standard', 'CP', 6500, 'per night', 'Rajasthan circuit'],
+      ['RC8', 'hotel', 'Star Desert Camp', 'Jaisalmer', '3 Star', 'Swiss Tent', 'MAP', 9500, 'per night', 'Sam dunes camp'],
+      ['RC9', 'vehicle', 'Innova Crysta', 'Karnataka / All', 'SUV', '6+1 AC', 'EP', 52000, 'per trip', 'Full coastal loop'],
+      ['RC10', 'vehicle', 'Innova Crysta & Sedan', 'Karnataka / All', 'SUV + Sedan', '10 pax split', 'EP', 62000, 'per trip', 'Twin vehicle fleet'],
+      ['RC11', 'vehicle', 'Maharaja Tempo', 'Karnataka / All', 'Tempo Traveller', '12-14 Seater Pushback', 'EP', 55000, 'per trip', 'Group tour'],
+      ['RC12', 'vehicle', 'Ertiga AC', 'Rajasthan / All', 'MUV', '6 Seater', 'EP', 4200, 'per day', 'City + highway'],
+    ].forEach((r) => insRc.run(...r));
   });
 
   return true;

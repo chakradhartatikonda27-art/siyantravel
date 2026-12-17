@@ -210,6 +210,7 @@ export function loadFullState(db) {
       d: q.created_at,
       done: !!q.done,
       lead: q.lead_id,
+      sheet: (() => { try { return JSON.parse(q.sheet_json || '{}'); } catch { return {}; } })(),
     }));
 
   const ACT = db
@@ -272,6 +273,7 @@ export function loadFullState(db) {
     .all()
     .map((c) => ({ code: c.code, v: c.v, pct: c.pct, till: c.till, used: c.used, on: !!c.on_flag }));
   const AUDIT = db.prepare('SELECT id, actor, action, target, created_at FROM audit_logs ORDER BY id DESC LIMIT 60').all();
+  const RATES = db.prepare('SELECT * FROM rate_cards ORDER BY kind ASC, city ASC, name ASC').all();
 
   return {
     settings,
@@ -288,7 +290,7 @@ export function loadFullState(db) {
       d: u.description,
       status: u.status,
     })),
-    P, L, C, D, B, V, E, Q, ACT, CONV, TPL, AUTO, SVC, INV, APPT, CH, POOL, MT, CAMP, OPT, CPN, AUDIT,
+    P, L, C, D, B, V, E, Q, ACT, CONV, TPL, AUTO, SVC, INV, APPT, CH, POOL, MT, CAMP, OPT, CPN, AUDIT, RATES,
   };
 }
 

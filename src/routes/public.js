@@ -1,6 +1,7 @@
 import { withTransaction, getDb } from '../../db/database.js';
 import { addDays, fd, HttpError, inr, json, logActivity, logAudit, nextTableId, readBody, TODAY, waAutoDb } from '../helpers.js';
 import { hydrateSettings, loadPackages } from './bootstrap.js';
+import { stripSheetForPublic } from './excel.js';
 
 export function registerPublicRoutes(router) {
   router.add('POST', '/api/public/enquiries', async (req, res) => {
@@ -143,14 +144,18 @@ export function registerPublicRoutes(router) {
           v: q.version,
           d: q.created_at,
           done: !!q.done,
+          sheet: (() => {
+            try { return stripSheetForPublic(JSON.parse(q.sheet_json || '{}')); } catch { return null; }
+          })(),
         },
       };
     });
     json(res, 200, out);
   });
 
-  router.add('POST', '/api/public/quotations/:id/accept', (_req, res, { params }) => {
+  router.add('POST', '/api/public/quotations/:id/accept', async (req, res, { params }) => {
     const qid = String(params.id || '').toUpperCase();
+    const b = await readBody(req).catch(() => ({}));
     const out = withTransaction((db) => {
       const q = db.prepare('SELECT * FROM quotations WHERE upper(id) = ?').get(qid);
       if (!q) throw new HttpError(404, 'Quotation not found');
@@ -159,6 +164,24 @@ export function registerPublicRoutes(router) {
           .prepare('SELECT b.id FROM bookings b JOIN customers c ON c.id = b.cust_id WHERE c.name = ? AND b.pkg_id = ? ORDER BY b.rowid DESC LIMIT 1')
           .get(q.name, q.pkg_id);
         return { alreadyAccepted: true, bookingId: existingBk?.id || '' };
+      }
+
+      let sheet = {};
+      try { sheet = JSON.parse(q.sheet_json || '{}'); } catch {}
+      let bkPax = q.pax;
+      let bkTotal = q.total;
+      let chosenLabel = '';
+      if (sheet?.mode === 'sheet' && Array.isArray(sheet.options) && sheet.options.length) {
+        const optIdx = Number.isInteger(Number(b.optionIndex))
+          ? Math.max(0, Math.min(sheet.options.length - 1, Number(b.optionIndex)))
+          : (sheet.selectedOpt || 0);
+        sheet.selectedOpt = optIdx;
+        const opt = sheet.options[optIdx];
+        if (opt) {
+          bkPax = Number(opt.pax || q.pax);
+          bkTotal = Number(opt.total || q.total);
+          chosenLabel = opt.label || '';
+        }
       }
 
       let cust = db.prepare('SELECT * FROM customers WHERE name = ? LIMIT 1').get(q.name);
@@ -182,7 +205,7 @@ export function registerPublicRoutes(router) {
         const bookedSeats = db
           .prepare("SELECT COALESCE(SUM(pax), 0) AS s FROM bookings WHERE dep_id = ? AND status != 'Cancelled'")
           .get(d.id).s;
-        if (bookedSeats + q.pax <= d.capacity) {
+        if (bookedSeats + bkPax <= d.capacity) {
           matchedDepId = d.id;
           break;
         }
@@ -192,13 +215,19 @@ export function registerPublicRoutes(router) {
       db.prepare(
         `INSERT INTO bookings (id, cust_id, pkg_id, dep_id, travel_date, pax, total, booked_at, status, refund)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', 0)`
-      ).run(bid, cust.id, q.pkg_id, matchedDepId, q.travel_date, q.pax, q.total, TODAY);
+      ).run(bid, cust.id, q.pkg_id, matchedDepId, q.travel_date, bkPax, bkTotal, TODAY);
 
-      db.prepare("UPDATE quotations SET status = 'Accepted', done = 1 WHERE id = ?").run(q.id);
+      db.prepare("UPDATE quotations SET status = 'Accepted', done = 1, pax = ?, total = ?, sheet_json = ? WHERE id = ?").run(
+        bkPax, bkTotal, JSON.stringify(sheet), q.id
+      );
       db.prepare("UPDATE leads SET status = 'Converted' WHERE name = ?").run(q.name);
-      waAutoDb(db, q.name, `Hi ${q.name.split(' ')[0]}, thank you for accepting quotation ${q.id}! Your booking ${bid} is confirmed.`);
+      waAutoDb(
+        db,
+        q.name,
+        `Hi ${q.name.split(' ')[0]}, thank you for accepting quotation ${q.id}${chosenLabel ? ' (' + chosenLabel + ')' : ''}! Your booking ${bid} is confirmed.`
+      );
       logActivity(db, `Quotation ${q.id} accepted online → Booking ${bid}`, 'check');
-      logAudit(db, q.name, `Accepted quotation ${q.id} online`, bid);
+      logAudit(db, q.name, `Accepted quotation ${q.id} online`, `${bid}${chosenLabel ? ' · ' + chosenLabel : ''}`);
 
       return { alreadyAccepted: false, bookingId: bid, status: 'Accepted' };
     });

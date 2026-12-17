@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS quotations (
   created_at TEXT NOT NULL,
   done INTEGER NOT NULL DEFAULT 0,
   lead_id TEXT,
+  sheet_json TEXT NOT NULL DEFAULT '{}',
   FOREIGN KEY (pkg_id) REFERENCES packages(id)
 );
 
@@ -369,6 +370,19 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   action TEXT NOT NULL,
   target TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS rate_cards (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  city TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  room_type TEXT NOT NULL DEFAULT '',
+  meal_plan TEXT NOT NULL DEFAULT 'CP',
+  tariff INTEGER NOT NULL DEFAULT 0,
+  unit TEXT NOT NULL DEFAULT 'per night',
+  notes TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
