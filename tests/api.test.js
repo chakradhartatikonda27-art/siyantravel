@@ -8,6 +8,7 @@ import { PassThrough, Writable } from 'node:stream';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yatralane-test-'));
 process.env.YATRALANE_DB = path.join(tmpDir, 'test.db');
+process.env.YATRALANE_UPLOAD_DIR = path.join(tmpDir, 'uploads');
 
 const { createRequestHandler } = await import('../server.js');
 const { closeDb } = await import('../db/database.js');
@@ -86,7 +87,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v10/);
+    assert.match(sw.text, /yatralane-shell-v11/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -896,5 +897,217 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal((await req('DELETE', `/api/bookings/${accOpt2.data.bookingId}`, undefined, ownerToken)).status, 200);
     assert.equal((await req('DELETE', `/api/quotations/${sqId}`, undefined, ownerToken)).status, 200);
     assert.equal((await req('DELETE', `/api/rate-cards/${rcId}`, undefined, ownerToken)).status, 200);
+  });
+
+  it('supports Trip Planner Workspace, Granular Costing, Multi-Options, Approvals, Immutable Snapshots & Staged Excel Import', async () => {
+    const boot0 = await req('GET', '/api/bootstrap', undefined, ownerToken);
+    const existingCust = boot0.data.C[0];
+    const existingVendor = boot0.data.V[0];
+    assert.ok(existingCust && existingVendor);
+
+    // 1. Vendor-linked rate card
+    const vRc = await req('POST', '/api/rate-cards', {
+      kind: 'hotel',
+      vendor_id: existingVendor.id,
+      name: 'Coastal Resort Linked',
+      city: 'Gokarna',
+      category: '4 Star',
+      room_type: 'Sea View',
+      meal_plan: 'CP',
+      tariff: 5000,
+      unit: 'per night',
+    }, ownerToken);
+    assert.equal(vRc.status, 201);
+    assert.equal(vRc.data.rate.vendor_id, existingVendor.id);
+
+    // 2. Create Trip Plan Workspace reusing existing customer
+    const trRes = await req('POST', '/api/planner/trips', {
+      title: 'Coastal Karnataka Family Circuit',
+      cust_id: existingCust.id,
+      dest: 'Udupi · Gokarna',
+      start_city: 'Mangalore',
+      start_date: '2027-06-01',
+      nights: 2,
+      adults: 4,
+      children: 1,
+      rooms: 2,
+      trip_type: 'Family',
+    }, ownerToken);
+    assert.equal(trRes.status, 201);
+    let trip = trRes.data.trip;
+    assert.equal(trip.cust_id, existingCust.id);
+    assert.equal(trip.days.length, 3);
+    assert.equal(trip.days[1].travel_date, '2027-06-02');
+    const opt1Id = trip.options[0].id;
+
+    // 3. Day Duplicate + Reorder preserves content & recalculates sequential dates
+    const dupDay = await req('POST', `/api/planner/trips/${trip.id}/days/${trip.days[1].id}/duplicate`, {}, ownerToken);
+    assert.equal(dupDay.status, 201);
+    assert.equal(dupDay.data.trip.days.length, 4);
+    const reord = await req('PUT', `/api/planner/trips/${trip.id}/days/reorder`, { from: 1, to: 2 }, ownerToken);
+    assert.equal(reord.status, 200);
+    assert.equal(reord.data.trip.days[0].travel_date, '2027-06-01');
+    assert.equal(reord.data.trip.days[2].travel_date, '2027-06-03');
+
+    // 4. Granular Costing: Hotel nightly + Transport per-day (+ driver/toll/parking) + Activity + Ticket
+    const costSave = await req('PUT', `/api/planner/trips/${trip.id}/options/${opt1Id}/costs`, {
+      items: [
+        { category: 'hotel', trip_day_id: trip.days[0].id, vendor_id: existingVendor.id, rate_card_id: vRc.data.rate.id, item_name: 'Coastal Resort Linked', city: 'Gokarna', spec: 'Sea View', meal_plan: 'CP', calc_mode: 'nightly', qty: 2, units: 2, unit_rate: 5000, extra_charge: 500 },
+        { category: 'transport', trip_day_id: trip.days[0].id, item_name: 'Innova Crysta', calc_mode: 'per_day', qty: 1, units: 3, unit_rate: 3500, driver_allowance: 1200, toll: 500, parking: 300 },
+        { category: 'activity', item_name: 'Murdeshwar Boating', calc_mode: 'lump_sum', qty: 4, units: 1, unit_rate: 400 },
+        { category: 'ticket', item_name: 'Heritage Museum Pass', calc_mode: 'lump_sum', qty: 4, units: 1, unit_rate: 150 },
+      ],
+    }, ownerToken);
+    assert.equal(costSave.status, 200);
+    const o1 = costSave.data.trip.options[0];
+    // Hotel: 2*2*5000 + 500 = 20500; Transport: 1*3*3500 + 1200 + 500 + 300 = 12500; Activity: 1600; Ticket: 600 -> Base = 35200
+    assert.equal(o1.base_cost, 35200);
+    assert.equal(o1.markup_amt, 4224); // 12% of 35200
+    assert.equal(o1.tax_amt, 760); // round(4224 * 18 / 100)
+    assert.equal(o1.selling_total, 40184);
+
+    // 5. Independent Option Cloning: Option 2 changes do NOT mutate Option 1
+    const cloneRes = await req('POST', `/api/planner/trips/${trip.id}/options`, {
+      duplicateOptionId: opt1Id,
+      option_name: '4 Star Deluxe · Gross GST',
+      star_category: '4 Star',
+    }, ownerToken);
+    assert.equal(cloneRes.status, 201);
+    const opt2Id = cloneRes.data.trip.options[1].id;
+    const updOpt2 = await req('PATCH', `/api/planner/trips/${trip.id}/options/${opt2Id}`, {
+      pricing_mode: 'gross_gst',
+      gst_pct: 5,
+      markup_val: 15,
+      single_supp: 2000,
+    }, ownerToken);
+    assert.equal(updOpt2.status, 200);
+    assert.equal(updOpt2.data.trip.options[0].selling_total, 40184); // Option 1 untouched!
+    assert.notEqual(updOpt2.data.trip.options[1].selling_total, 40184);
+
+    // 6. Workflow: Comments, Verify, RBAC Approve (403 non-manager, 200 Owner)
+    const cmtRes = await req('POST', `/api/planner/trips/${trip.id}/comments`, { comment: 'Ready for margin review' }, ownerToken);
+    assert.equal(cmtRes.status, 201);
+    assert.equal(cmtRes.data.trip.comments.length, 1);
+
+    const verRes = await req('POST', `/api/planner/trips/${trip.id}/verify`, {}, ownerToken);
+    assert.equal(verRes.status, 200);
+    assert.equal(verRes.data.trip.status, 'Cost Verified');
+
+    const execLogin = await req('POST', '/api/auth/login', { email: 'meghana@bluepeak.example', password: 'demo123' });
+    assert.equal(execLogin.status, 200);
+    const denyApprove = await req('POST', `/api/planner/trips/${trip.id}/approve`, {}, execLogin.data.token);
+    assert.equal(denyApprove.status, 403);
+
+    const okApprove = await req('POST', `/api/planner/trips/${trip.id}/approve`, {}, ownerToken);
+    assert.equal(okApprove.status, 200);
+    assert.equal(okApprove.data.trip.status, 'Approved');
+
+    // 7. Publish Sent Quote -> Immutable Snapshot + 409 Lock Guard + Public Snapshot Read + New Version Unlock
+    const pubSent = await req('POST', `/api/planner/trips/${trip.id}/publish-quote`, { status: 'Sent' }, ownerToken);
+    assert.equal(pubSent.status, 201);
+    const qId = pubSent.data.quote.id;
+    assert.equal(pubSent.data.quote.locked, true);
+
+    const editLocked = await req('PUT', `/api/quotations/${qId}`, { name: 'Tampered', pax: 4, status: 'Draft' }, ownerToken);
+    assert.equal(editLocked.status, 409);
+
+    const pubSnap = await req('GET', `/api/public/quotations/${qId}`);
+    assert.equal(pubSnap.status, 200);
+    assert.equal(pubSnap.data.quote.sheet.options.length, 2);
+    assert.equal(pubSnap.data.quote.sheet.options[0].marginPct, undefined);
+
+    const newVer = await req('POST', `/api/quotations/${qId}/version`, {}, ownerToken);
+    assert.equal(newVer.status, 200);
+    assert.equal(newVer.data.locked, false);
+    assert.equal(newVer.data.v, 2);
+
+    // 8. Reuse Existing Booking Workflow from Linked Trip Quotation
+    const convRes = await req('POST', `/api/quotations/${qId}/convert`, { optionIndex: 0 }, ownerToken);
+    assert.equal(convRes.status, 201);
+    assert.equal(convRes.data.tripId, trip.id);
+    assert.match(convRes.data.booking.id, /^BK-/);
+
+    // 9. Staged Excel Import: Preview + Duplicate SHA-256 Prevention + Confirm Import + Preserve Attachment File
+    const makeZip = (files) => {
+      const locals = [];
+      const centrals = [];
+      let offset = 0;
+      for (const [name, content] of files) {
+        const data = Buffer.from(content, 'utf8');
+        const nameBuf = Buffer.from(name, 'utf8');
+        const crc = zlib.crc32(data) >>> 0;
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(data.length, 18);
+        lh.writeUInt32LE(data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        locals.push(lh, nameBuf, data);
+        const cd = Buffer.alloc(46);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt32LE(crc, 16);
+        cd.writeUInt32LE(data.length, 20);
+        cd.writeUInt32LE(data.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        centrals.push(cd, nameBuf);
+        offset += 30 + nameBuf.length + data.length;
+      }
+      const cdBuf = Buffer.concat(centrals);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cdBuf, eocd]);
+    };
+    const stgBuf = makeZip([
+      ['xl/workbook.xml', '<workbook><sheets><sheet name="4 star"/></sheets></workbook>'],
+      ['xl/worksheets/sheet1.xml', `<worksheet><sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>Staged Excel · Mr. Ravindra 4 Adults</t></is></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><t>Day</t></is></c><c r="B2" t="inlineStr"><is><t>Date</t></is></c><c r="C2" t="inlineStr"><is><t>Programme</t></is></c><c r="D2" t="inlineStr"><is><t>Overnight</t></is></c><c r="E2" t="inlineStr"><is><t>Hotel</t></is></c><c r="F2" t="inlineStr"><is><t>Room Type</t></is></c><c r="G2" t="inlineStr"><is><t>Tariff</t></is></c><c r="H2" t="inlineStr"><is><t>Transport</t></is></c><c r="I2" t="inlineStr"><is><t>Vehicle</t></is></c><c r="J2" t="inlineStr"><is><t>Meal Plan</t></is></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>Day 1</t></is></c><c r="B3" t="inlineStr"><is><t>2027-07-01</t></is></c><c r="C3" t="inlineStr"><is><t>Jodhpur Palace Visit</t></is></c><c r="D3" t="inlineStr"><is><t>Jodhpur</t></is></c><c r="E3" t="inlineStr"><is><t>Indana Palace</t></is></c><c r="F3" t="inlineStr"><is><t>Deluxe</t></is></c><c r="G3"><v>25000</v></c><c r="H3"><v>15000</v></c><c r="I3" t="inlineStr"><is><t>Crysta</t></is></c><c r="J3" t="inlineStr"><is><t>MAP</t></is></c></row>
+        <row r="4"><c r="F4" t="inlineStr"><is><t>Margin</t></is></c><c r="G4"><v>12</v></c></row>
+        <row r="5"><c r="F5" t="inlineStr"><is><t>GST</t></is></c><c r="G5"><v>18</v></c></row>
+      </sheetData></worksheet>`],
+    ]);
+    const stgPrev = await req('POST', '/api/excel-imports/preview', {
+      fileName: 'ravindra.xlsx',
+      base64: stgBuf.toString('base64'),
+    }, ownerToken);
+    assert.equal(stgPrev.status, 200);
+    const impId = stgPrev.data.importRecord.id;
+    assert.equal(stgPrev.data.rowsPreview.length, 1);
+
+    const stgConf = await req('POST', `/api/excel-imports/${impId}/confirm`, {
+      custId: existingCust.id,
+      publishQuote: true,
+    }, ownerToken);
+    assert.equal(stgConf.status, 201);
+    assert.match(stgConf.data.trip.id, /^TR-/);
+    assert.ok(stgConf.data.quote?.id);
+
+    // Duplicate workbook SHA-256 must be blocked with 409 unless allowDuplicate is set
+    const dupPrev = await req('POST', '/api/excel-imports/preview', {
+      fileName: 'ravindra-copy.xlsx',
+      base64: stgBuf.toString('base64'),
+    }, ownerToken);
+    assert.equal(dupPrev.status, 409);
+
+    // Original uploaded Excel file attachment must download cleanly
+    const dlOrig = await req('GET', `/api/excel-imports/${impId}/file`, undefined, ownerToken);
+    assert.equal(dlOrig.status, 200);
+    assert.match(dlOrig.headers['Content-Disposition'] || dlOrig.headers['content-disposition'] || '', /ravindra\.xlsx/);
+
+    // Clean up staged quote, trip, rate card
+    assert.equal((await req('DELETE', `/api/bookings/${convRes.data.booking.id}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/quotations/${qId}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/quotations/${stgConf.data.quote.id}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/planner/trips/${stgConf.data.trip.id}`, undefined, ownerToken)).status, 200);
+    assert.equal((await req('DELETE', `/api/rate-cards/${vRc.data.rate.id}`, undefined, ownerToken)).status, 200);
   });
 });

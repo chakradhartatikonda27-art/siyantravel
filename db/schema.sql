@@ -209,6 +209,10 @@ CREATE TABLE IF NOT EXISTS quotations (
   done INTEGER NOT NULL DEFAULT 0,
   lead_id TEXT,
   sheet_json TEXT NOT NULL DEFAULT '{}',
+  trip_id TEXT,
+  locked INTEGER NOT NULL DEFAULT 0,
+  verified_by TEXT NOT NULL DEFAULT '',
+  approved_by TEXT NOT NULL DEFAULT '',
   FOREIGN KEY (pkg_id) REFERENCES packages(id)
 );
 
@@ -374,6 +378,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE TABLE IF NOT EXISTS rate_cards (
   id TEXT PRIMARY KEY,
+  workspace_id INTEGER NOT NULL DEFAULT 1,
+  vendor_id TEXT,
   kind TEXT NOT NULL,
   name TEXT NOT NULL,
   city TEXT NOT NULL DEFAULT '',
@@ -382,8 +388,183 @@ CREATE TABLE IF NOT EXISTS rate_cards (
   meal_plan TEXT NOT NULL DEFAULT 'CP',
   tariff INTEGER NOT NULL DEFAULT 0,
   unit TEXT NOT NULL DEFAULT 'per night',
-  notes TEXT NOT NULL DEFAULT ''
+  notes TEXT NOT NULL DEFAULT '',
+  FOREIGN KEY (vendor_id) REFERENCES vendors(id) ON DELETE SET NULL
 );
+
+CREATE TABLE IF NOT EXISTS trips (
+  id TEXT PRIMARY KEY,
+  workspace_id INTEGER NOT NULL DEFAULT 1,
+  cust_id TEXT,
+  lead_id TEXT,
+  booking_id TEXT,
+  template_pkg_id TEXT,
+  title TEXT NOT NULL,
+  dest TEXT NOT NULL DEFAULT '',
+  start_city TEXT NOT NULL DEFAULT '',
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  nights INTEGER NOT NULL DEFAULT 1,
+  adults INTEGER NOT NULL DEFAULT 2,
+  children INTEGER NOT NULL DEFAULT 0,
+  infants INTEGER NOT NULL DEFAULT 0,
+  rooms INTEGER NOT NULL DEFAULT 1,
+  trip_type TEXT NOT NULL DEFAULT 'Custom',
+  status TEXT NOT NULL DEFAULT 'Planning',
+  created_by TEXT NOT NULL DEFAULT '',
+  assigned_to TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT '',
+  verified_by TEXT NOT NULL DEFAULT '',
+  verified_at TEXT NOT NULL DEFAULT '',
+  approved_by TEXT NOT NULL DEFAULT '',
+  approved_at TEXT NOT NULL DEFAULT '',
+  internal_notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (cust_id) REFERENCES customers(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS trip_days (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trip_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  day_label TEXT NOT NULL,
+  travel_date TEXT NOT NULL DEFAULT '',
+  programme TEXT NOT NULL DEFAULT '',
+  start_loc TEXT NOT NULL DEFAULT '',
+  end_loc TEXT NOT NULL DEFAULT '',
+  overnight TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS trip_activities (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trip_day_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'Activity',
+  notes TEXT NOT NULL DEFAULT '',
+  FOREIGN KEY (trip_day_id) REFERENCES trip_days(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS quotation_options (
+  id TEXT PRIMARY KEY,
+  workspace_id INTEGER NOT NULL DEFAULT 1,
+  trip_id TEXT,
+  quote_id TEXT,
+  option_name TEXT NOT NULL,
+  star_category TEXT NOT NULL DEFAULT '3 Star',
+  adults INTEGER NOT NULL DEFAULT 2,
+  children INTEGER NOT NULL DEFAULT 0,
+  infants INTEGER NOT NULL DEFAULT 0,
+  rooms INTEGER NOT NULL DEFAULT 1,
+  is_selected INTEGER NOT NULL DEFAULT 0,
+  pricing_mode TEXT NOT NULL DEFAULT 'margin_gst',
+  markup_type TEXT NOT NULL DEFAULT 'pct',
+  markup_val REAL NOT NULL DEFAULT 12,
+  gst_pct REAL NOT NULL DEFAULT 18,
+  discount REAL NOT NULL DEFAULT 0,
+  single_supp REAL NOT NULL DEFAULT 0,
+  child_rate_pct REAL NOT NULL DEFAULT 75,
+  infant_fee REAL NOT NULL DEFAULT 0,
+  extra_room_charge REAL NOT NULL DEFAULT 0,
+  round_rule TEXT NOT NULL DEFAULT 'exact',
+  manual_per_adult INTEGER,
+  base_cost REAL NOT NULL DEFAULT 0,
+  markup_amt REAL NOT NULL DEFAULT 0,
+  tax_amt REAL NOT NULL DEFAULT 0,
+  selling_total REAL NOT NULL DEFAULT 0,
+  per_adult INTEGER NOT NULL DEFAULT 0,
+  per_child INTEGER NOT NULL DEFAULT 0,
+  warnings_json TEXT NOT NULL DEFAULT '[]',
+  FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS trip_cost_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id INTEGER NOT NULL DEFAULT 1,
+  trip_id TEXT,
+  option_id TEXT NOT NULL,
+  trip_day_id INTEGER,
+  category TEXT NOT NULL,
+  vendor_id TEXT,
+  rate_card_id TEXT,
+  item_name TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '',
+  spec TEXT NOT NULL DEFAULT '',
+  meal_plan TEXT NOT NULL DEFAULT '',
+  calc_mode TEXT NOT NULL DEFAULT 'lump_sum',
+  qty INTEGER NOT NULL DEFAULT 1,
+  units REAL NOT NULL DEFAULT 1,
+  unit_rate REAL NOT NULL DEFAULT 0,
+  driver_allowance REAL NOT NULL DEFAULT 0,
+  toll REAL NOT NULL DEFAULT 0,
+  parking REAL NOT NULL DEFAULT 0,
+  extra_charge REAL NOT NULL DEFAULT 0,
+  override_total REAL,
+  computed_total REAL NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE,
+  FOREIGN KEY (option_id) REFERENCES quotation_options(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS quotation_snapshots (
+  id TEXT PRIMARY KEY,
+  workspace_id INTEGER NOT NULL DEFAULT 1,
+  quote_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  option_id TEXT NOT NULL DEFAULT '',
+  snapshot_json TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (quote_id) REFERENCES quotations(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS trip_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trip_id TEXT NOT NULL,
+  author_id INTEGER,
+  author_name TEXT NOT NULL,
+  comment TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'comment',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS excel_imports (
+  id TEXT PRIMARY KEY,
+  workspace_id INTEGER NOT NULL DEFAULT 1,
+  file_hash TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  file_path TEXT NOT NULL DEFAULT '',
+  worksheet_count INTEGER NOT NULL DEFAULT 0,
+  sheet_names_json TEXT NOT NULL DEFAULT '[]',
+  mapping_json TEXT NOT NULL DEFAULT '{}',
+  warnings_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'Previewed',
+  imported_by TEXT NOT NULL DEFAULT '',
+  created_trip_id TEXT,
+  created_quote_id TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS excel_import_rows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  import_id TEXT NOT NULL,
+  sheet_name TEXT NOT NULL,
+  block_index INTEGER NOT NULL DEFAULT 0,
+  row_num INTEGER NOT NULL,
+  raw_json TEXT NOT NULL,
+  mapped_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'valid',
+  warnings_text TEXT NOT NULL DEFAULT '',
+  FOREIGN KEY (import_id) REFERENCES excel_imports(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_trip_days_trip ON trip_days(trip_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_qopts_trip ON quotation_options(trip_id);
+CREATE INDEX IF NOT EXISTS idx_cost_opt ON trip_cost_items(option_id);
+CREATE INDEX IF NOT EXISTS idx_excel_hash ON excel_imports(file_hash);
 
 CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
 CREATE INDEX IF NOT EXISTS idx_leads_source ON leads(source);

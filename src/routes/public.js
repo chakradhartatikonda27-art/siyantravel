@@ -125,27 +125,35 @@ export function registerPublicRoutes(router) {
       }
       const pkg = loadPackages(db).find((p) => p.id === q.pkg_id);
       const settings = db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get();
+      const snapRow = db
+        .prepare('SELECT snapshot_json FROM quotation_snapshots WHERE quote_id = ? AND version = ? ORDER BY rowid DESC LIMIT 1')
+        .get(q.id, q.version);
+      let snap = null;
+      if (snapRow?.snapshot_json) {
+        try { snap = JSON.parse(snapRow.snapshot_json); } catch {}
+      }
       return {
         settings,
         pkg,
         quote: {
           id: q.id,
-          name: q.name,
-          phone: q.phone,
-          pkg: q.pkg_id,
-          pax: q.pax,
-          date: q.travel_date,
-          add: JSON.parse(q.add_json || '{}'),
-          disc: q.disc,
-          gst: q.gst,
-          terms: q.terms,
-          total: q.total,
+          name: snap?.name || q.name,
+          phone: snap?.phone ?? q.phone,
+          pkg: snap?.pkg || q.pkg_id,
+          pax: snap?.pax ?? q.pax,
+          date: snap?.date || q.travel_date,
+          add: snap?.add || JSON.parse(q.add_json || '{}'),
+          disc: snap?.disc ?? q.disc,
+          gst: snap?.gst ?? q.gst,
+          terms: snap?.terms ?? q.terms,
+          total: snap?.total ?? q.total,
           status: q.status,
           v: q.version,
           d: q.created_at,
           done: !!q.done,
+          locked: !!q.locked,
           sheet: (() => {
-            try { return stripSheetForPublic(JSON.parse(q.sheet_json || '{}')); } catch { return null; }
+            try { return stripSheetForPublic(snap?.sheet || JSON.parse(q.sheet_json || '{}')); } catch { return null; }
           })(),
         },
       };
@@ -166,10 +174,22 @@ export function registerPublicRoutes(router) {
         return { alreadyAccepted: true, bookingId: existingBk?.id || '' };
       }
 
+      const snapRow = db
+        .prepare('SELECT snapshot_json FROM quotation_snapshots WHERE quote_id = ? AND version = ? ORDER BY rowid DESC LIMIT 1')
+        .get(q.id, q.version);
       let sheet = {};
-      try { sheet = JSON.parse(q.sheet_json || '{}'); } catch {}
       let bkPax = q.pax;
       let bkTotal = q.total;
+      try {
+        if (snapRow?.snapshot_json) {
+          const snap = JSON.parse(snapRow.snapshot_json);
+          sheet = snap.sheet || {};
+          bkPax = snap.pax ?? q.pax;
+          bkTotal = snap.total ?? q.total;
+        } else {
+          sheet = JSON.parse(q.sheet_json || '{}');
+        }
+      } catch {}
       let chosenLabel = '';
       if (sheet?.mode === 'sheet' && Array.isArray(sheet.options) && sheet.options.length) {
         const optIdx = Number.isInteger(Number(b.optionIndex))
@@ -178,8 +198,8 @@ export function registerPublicRoutes(router) {
         sheet.selectedOpt = optIdx;
         const opt = sheet.options[optIdx];
         if (opt) {
-          bkPax = Number(opt.pax || q.pax);
-          bkTotal = Number(opt.total || q.total);
+          bkPax = Number(opt.pax || bkPax);
+          bkTotal = Number(opt.total || bkTotal);
           chosenLabel = opt.label || '';
         }
       }
@@ -217,9 +237,14 @@ export function registerPublicRoutes(router) {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', 0)`
       ).run(bid, cust.id, q.pkg_id, matchedDepId, q.travel_date, bkPax, bkTotal, TODAY);
 
-      db.prepare("UPDATE quotations SET status = 'Accepted', done = 1, pax = ?, total = ?, sheet_json = ? WHERE id = ?").run(
+      db.prepare("UPDATE quotations SET status = 'Accepted', done = 1, locked = 1, pax = ?, total = ?, sheet_json = ? WHERE id = ?").run(
         bkPax, bkTotal, JSON.stringify(sheet), q.id
       );
+      if (q.trip_id) {
+        db.prepare("UPDATE trips SET booking_id = ?, cust_id = COALESCE(cust_id, ?), status = 'Booked', updated_at = datetime('now') WHERE id = ?").run(
+          bid, cust.id, q.trip_id
+        );
+      }
       db.prepare("UPDATE leads SET status = 'Converted' WHERE name = ?").run(q.name);
       waAutoDb(
         db,

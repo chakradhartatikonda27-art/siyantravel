@@ -19,7 +19,7 @@ function computeQuoteTotal(pkgPrice, pax, addObj, disc, gst) {
 }
 
 export function registerQuotationRoutes(router) {
-  const upsertHandler = async (req, res, { params }) => {
+  const upsertHandler = async (req, res, { params, user }) => {
     const b = await readBody(req);
     const name = String(b.name || '').trim();
     const rawPax = Number(b.pax || 0);
@@ -38,7 +38,6 @@ export function registerQuotationRoutes(router) {
       const date = String(b.date || addDays(TODAY, 21));
       const phone = String(b.phone || '').trim();
       const status = String(b.status || 'Draft');
-      const version = Math.max(1, Number(b.v) || 1);
       const sheet = isSheet ? sanitizeSheetForClient(b.sheet, rawPax || 2) : { mode: 'package', selectedOpt: 0, options: [] };
       const activeOpt = isSheet ? sheet.options[sheet.selectedOpt] : null;
       const pax = activeOpt ? activeOpt.pax : rawPax;
@@ -47,21 +46,43 @@ export function registerQuotationRoutes(router) {
       const leadId = b.lead || null;
 
       let id = params?.id;
+      let existing = null;
       if (id) {
-        const existing = db.prepare('SELECT id FROM quotations WHERE id = ?').get(id);
+        existing = db.prepare('SELECT id, locked, version, status, trip_id, verified_by, approved_by FROM quotations WHERE id = ?').get(id);
         if (!existing) throw new HttpError(404, 'Quotation not found');
+        if (existing.locked) {
+          throw new HttpError(409, 'Sent quotations are immutable; create a new version instead.');
+        }
+      }
+      const version = Math.max(1, Number(b.v) || existing?.version || 1);
+      const tripId = b.tripId || existing?.trip_id || null;
+      const locked = status === 'Sent' ? 1 : 0;
+
+      if (id) {
         db.prepare(
-          `UPDATE quotations SET name=?, phone=?, pkg_id=?, pax=?, travel_date=?, add_json=?, disc=?, gst=?, terms=?, total=?, status=?, version=?, created_at=?, lead_id=?, sheet_json=? WHERE id=?`
-        ).run(name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId, JSON.stringify(sheet), id);
+          `UPDATE quotations SET name=?, phone=?, pkg_id=?, pax=?, travel_date=?, add_json=?, disc=?, gst=?, terms=?, total=?, status=?, version=?, created_at=?, lead_id=?, sheet_json=?, trip_id=?, locked=? WHERE id=?`
+        ).run(name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId, JSON.stringify(sheet), tripId, locked, id);
       } else {
         id = nextTableId(db, 'quotations', 'id', 'Q-', 2050);
         db.prepare(
-          `INSERT INTO quotations (id, name, phone, pkg_id, pax, travel_date, add_json, disc, gst, terms, total, status, version, created_at, done, lead_id, sheet_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
-        ).run(id, name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId, JSON.stringify(sheet));
+          `INSERT INTO quotations (id, name, phone, pkg_id, pax, travel_date, add_json, disc, gst, terms, total, status, version, created_at, done, lead_id, sheet_json, trip_id, locked)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+        ).run(id, name, phone, pkgId, pax, date, JSON.stringify(addObj), disc, gst, terms, total, status, version, TODAY, leadId, JSON.stringify(sheet), tripId, locked);
       }
 
       if (status === 'Sent') {
+        const sid = nextTableId(db, 'quotation_snapshots', 'id', 'QS-', 1);
+        db.prepare(
+          `INSERT INTO quotation_snapshots (id, workspace_id, quote_id, version, option_id, snapshot_json, created_by)
+           VALUES (?, 1, ?, ?, ?, ?, ?)`
+        ).run(
+          sid,
+          id,
+          version,
+          String(activeOpt?.optionId || ''),
+          JSON.stringify({ name, phone, pkg: pkgId, pax, date, add: addObj, disc, gst, terms, total, v: version, sheet }),
+          user?.n || 'System'
+        );
         if (leadId) {
           const lead = db.prepare('SELECT id FROM leads WHERE id = ?').get(leadId);
           if (lead) {
@@ -71,12 +92,13 @@ export function registerQuotationRoutes(router) {
             );
           }
         }
-        logActivity(db, `Quotation ${id} shared with ${name}`, 'send');
+        logActivity(db, `Quotation ${id} v${version} locked & shared with ${name}`, 'send');
       }
 
       return {
         id, name, phone, pkg: pkgId, pax, date, add: addObj, disc, gst, terms, total,
         status, v: version, d: TODAY, done: false, lead: leadId, sheet,
+        tripId, locked: !!locked, verifiedBy: existing?.verified_by || null, approvedBy: existing?.approved_by || null,
       };
     });
 
@@ -89,15 +111,16 @@ export function registerQuotationRoutes(router) {
   router.add(
     'POST',
     '/api/quotations/:id/version',
-    (_req, res, { params }) => {
+    (_req, res, { params, user }) => {
       const version = withTransaction((db) => {
         const q = db.prepare('SELECT version FROM quotations WHERE id = ?').get(params.id);
         if (!q) throw new HttpError(404, 'Quotation not found');
         const nextV = q.version + 1;
-        db.prepare("UPDATE quotations SET version = ?, status = 'Draft' WHERE id = ?").run(nextV, params.id);
+        db.prepare("UPDATE quotations SET version = ?, status = 'Draft', locked = 0 WHERE id = ?").run(nextV, params.id);
+        logAudit(db, user?.n || 'Staff', `Created quotation ${params.id} v${nextV}`, `Unlocked draft from v${q.version}`);
         return nextV;
       });
-      json(res, 200, { v: version, status: 'Draft' });
+      json(res, 200, { v: version, status: 'Draft', locked: false });
     },
     { perm: 'quotations' }
   );
@@ -170,9 +193,14 @@ export function registerQuotationRoutes(router) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', 0)`
         ).run(bid, cust.id, q.pkg_id, matchedDepId, q.travel_date, bkPax, bkTotal, TODAY);
 
-        db.prepare("UPDATE quotations SET status = 'Accepted', done = 1, pax = ?, total = ?, sheet_json = ? WHERE id = ?").run(
+        db.prepare("UPDATE quotations SET status = 'Accepted', done = 1, locked = 1, pax = ?, total = ?, sheet_json = ? WHERE id = ?").run(
           bkPax, bkTotal, JSON.stringify(sheet), q.id
         );
+        if (q.trip_id) {
+          db.prepare("UPDATE trips SET booking_id = ?, cust_id = COALESCE(cust_id, ?), status = 'Booked', updated_at = datetime('now') WHERE id = ?").run(
+            bid, cust.id, q.trip_id
+          );
+        }
         db.prepare("UPDATE leads SET status = 'Converted' WHERE name = ?").run(q.name);
         logActivity(db, `Booking ${bid} created for ${q.name}${optLabel ? ' (' + optLabel + ')' : ''}`, 'ticket');
         logAudit(db, user.n, `Converted quote ${q.id} to ${bid}`, optLabel || q.name);
@@ -184,6 +212,7 @@ export function registerQuotationRoutes(router) {
           },
           newCustomer,
           sheet,
+          tripId: q.trip_id || null,
         };
       });
 

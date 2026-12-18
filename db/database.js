@@ -42,6 +42,29 @@ export function getDb() {
   if (!qCols.some((c) => c.name === 'sheet_json')) {
     _db.exec("ALTER TABLE quotations ADD COLUMN sheet_json TEXT NOT NULL DEFAULT '{}';");
   }
+  if (!qCols.some((c) => c.name === 'trip_id')) {
+    _db.exec('ALTER TABLE quotations ADD COLUMN trip_id TEXT;');
+    _db.exec('ALTER TABLE quotations ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;');
+    _db.exec("ALTER TABLE quotations ADD COLUMN verified_by TEXT NOT NULL DEFAULT '';");
+    _db.exec("ALTER TABLE quotations ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';");
+  }
+  const rcCols = _db.prepare("PRAGMA table_info('rate_cards')").all();
+  if (!rcCols.some((c) => c.name === 'vendor_id')) {
+    _db.exec('ALTER TABLE rate_cards ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1;');
+    _db.exec('ALTER TABLE rate_cards ADD COLUMN vendor_id TEXT;');
+  }
+  // Grant 'planner' route access cleanly to existing non-Accountant roles
+  const usersList = _db.prepare('SELECT id, role, access_json FROM users').all();
+  for (const u of usersList) {
+    if (['Owner', 'Sales manager', 'Sales executive', 'Tour coordinator'].includes(u.role)) {
+      let acc = [];
+      try { acc = JSON.parse(u.access_json || '[]'); } catch {}
+      if (!acc.includes('planner')) {
+        acc.push('planner');
+        _db.prepare('UPDATE users SET access_json = ? WHERE id = ?').run(JSON.stringify(acc), u.id);
+      }
+    }
+  }
   const rcCount = _db.prepare('SELECT COUNT(*) AS cnt FROM rate_cards').get().cnt;
   if (rcCount === 0) {
     const insRc = _db.prepare(

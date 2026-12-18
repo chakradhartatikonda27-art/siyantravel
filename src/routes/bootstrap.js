@@ -1,5 +1,6 @@
 import { getDb } from '../../db/database.js';
 import { json } from '../helpers.js';
+import { loadAllTrips } from './planner.js';
 
 export function loadPackages(db) {
   const pkgs = db.prepare('SELECT * FROM packages ORDER BY rowid ASC').all();
@@ -210,6 +211,10 @@ export function loadFullState(db) {
       d: q.created_at,
       done: !!q.done,
       lead: q.lead_id,
+      tripId: q.trip_id || null,
+      locked: !!q.locked,
+      verifiedBy: q.verified_by || null,
+      approvedBy: q.approved_by || null,
       sheet: (() => { try { return JSON.parse(q.sheet_json || '{}'); } catch { return {}; } })(),
     }));
 
@@ -274,6 +279,23 @@ export function loadFullState(db) {
     .map((c) => ({ code: c.code, v: c.v, pct: c.pct, till: c.till, used: c.used, on: !!c.on_flag }));
   const AUDIT = db.prepare('SELECT id, actor, action, target, created_at FROM audit_logs ORDER BY id DESC LIMIT 60').all();
   const RATES = db.prepare('SELECT * FROM rate_cards ORDER BY kind ASC, city ASC, name ASC').all();
+  const TRIPS = loadAllTrips(db);
+  const EXCEL_IMPORTS = db
+    .prepare('SELECT * FROM excel_imports ORDER BY rowid DESC LIMIT 30')
+    .all()
+    .map((r) => ({
+      id: r.id,
+      fileHash: r.file_hash,
+      fileName: r.file_name,
+      worksheetCount: r.worksheet_count,
+      sheetNames: (() => { try { return JSON.parse(r.sheet_names_json || '[]'); } catch { return []; } })(),
+      warnings: (() => { try { return JSON.parse(r.warnings_json || '[]'); } catch { return []; } })(),
+      status: r.status,
+      importedBy: r.imported_by,
+      createdTripId: r.created_trip_id,
+      createdQuoteId: r.created_quote_id,
+      createdAt: r.created_at,
+    }));
 
   return {
     settings,
@@ -290,7 +312,7 @@ export function loadFullState(db) {
       d: u.description,
       status: u.status,
     })),
-    P, L, C, D, B, V, E, Q, ACT, CONV, TPL, AUTO, SVC, INV, APPT, CH, POOL, MT, CAMP, OPT, CPN, AUDIT, RATES,
+    P, L, C, D, B, V, E, Q, ACT, CONV, TPL, AUTO, SVC, INV, APPT, CH, POOL, MT, CAMP, OPT, CPN, AUDIT, RATES, TRIPS, EXCEL_IMPORTS,
   };
 }
 

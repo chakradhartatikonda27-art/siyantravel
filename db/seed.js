@@ -23,6 +23,8 @@ export function seedDatabase({ force = false } = {}) {
   withTransaction((tx) => {
     if (force) {
       const tables = [
+        'excel_import_rows', 'excel_imports', 'trip_comments', 'quotation_snapshots',
+        'trip_cost_items', 'quotation_options', 'trip_activities', 'trip_days', 'trips',
         'audit_logs', 'booking_allocations', 'departure_waitlist',
         'sessions', 'messages', 'conversations', 'message_templates', 'automations',
         'lead_pool', 'lead_channels', 'marketing_templates', 'marketing_campaigns',
@@ -66,11 +68,17 @@ export function seedDatabase({ force = false } = {}) {
 
     // 2. Users
     const demoHash = hashPassword('demo123');
+    const ALL_ROUTES = [
+      'dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations',
+      'bookings', 'trips', 'planner', 'itinerary', 'operations', 'vendors', 'finance', 'billing',
+      'marketing', 'communication', 'reports', 'automation', 'workspace',
+    ];
+    // Update demo role grants with planner access
     const USERS = [
       ['Sravani', 'Owner', 'crown', 'owner@bluepeak.example', 'Visakhapatnam', ALL_ROUTES, 'Everything, including settings'],
-      ['Kiran', 'Sales manager', 'briefcase', 'kiran@bluepeak.example', 'Visakhapatnam', ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'bookings', 'billing', 'marketing', 'communication', 'reports'], 'Leads, quotations, bookings, billing and marketing'],
-      ['Meghana', 'Sales executive', 'headset', 'meghana@bluepeak.example', 'Hyderabad', ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'communication'], 'Leads, customers and quotations'],
-      ['Arjun', 'Tour coordinator', 'map-pinned', 'arjun@bluepeak.example', 'Visakhapatnam', ['dashboard', 'trips', 'itinerary', 'operations', 'vendors', 'communication'], 'Trips, itineraries and operations'],
+      ['Kiran', 'Sales manager', 'briefcase', 'kiran@bluepeak.example', 'Visakhapatnam', ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'bookings', 'planner', 'billing', 'marketing', 'communication', 'reports'], 'Leads, quotations, bookings, billing and marketing'],
+      ['Meghana', 'Sales executive', 'headset', 'meghana@bluepeak.example', 'Hyderabad', ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'planner', 'communication'], 'Leads, customers and quotations'],
+      ['Arjun', 'Tour coordinator', 'map-pinned', 'arjun@bluepeak.example', 'Visakhapatnam', ['dashboard', 'trips', 'planner', 'itinerary', 'operations', 'vendors', 'communication'], 'Trips, itineraries and operations'],
       ['Lavanya', 'Accountant', 'calculator', 'accounts@bluepeak.example', 'Visakhapatnam', ['dashboard', 'bookings', 'finance', 'billing', 'vendors', 'reports'], 'Billing, payments, receipts and expenses'],
     ];
     const insertUser = tx.prepare(

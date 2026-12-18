@@ -6,22 +6,22 @@ import { hydrateSettings } from './bootstrap.js';
 const ROLE_PRESETS = {
   Owner: {
     icon: 'crown',
-    acc: ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'bookings', 'trips', 'itinerary', 'operations', 'vendors', 'finance', 'billing', 'marketing', 'communication', 'reports', 'automation', 'workspace'],
+    acc: ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'bookings', 'trips', 'planner', 'itinerary', 'operations', 'vendors', 'finance', 'billing', 'marketing', 'communication', 'reports', 'automation', 'workspace'],
     desc: 'Everything, including settings',
   },
   'Sales manager': {
     icon: 'briefcase',
-    acc: ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'bookings', 'billing', 'marketing', 'communication', 'reports'],
+    acc: ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'bookings', 'planner', 'billing', 'marketing', 'communication', 'reports'],
     desc: 'Leads, quotations, bookings, billing and marketing',
   },
   'Sales executive': {
     icon: 'headset',
-    acc: ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'communication'],
+    acc: ['dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations', 'planner', 'communication'],
     desc: 'Leads, customers and quotations',
   },
   'Tour coordinator': {
     icon: 'map-pinned',
-    acc: ['dashboard', 'trips', 'itinerary', 'operations', 'vendors', 'communication'],
+    acc: ['dashboard', 'trips', 'planner', 'itinerary', 'operations', 'vendors', 'communication'],
     desc: 'Trips, itineraries and operations',
   },
   Accountant: {
