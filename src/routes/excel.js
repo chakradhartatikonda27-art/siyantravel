@@ -200,11 +200,11 @@ function parseSheetGrid(xml, sst) {
   while ((rm = rowRe.exec(xml))) {
     const rIdx = Number(rm[1]);
     const cells = [];
-    const cRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+    const cRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
     let cm;
     while ((cm = cRe.exec(rm[2]))) {
       const attrs = cm[1];
-      const inner = cm[2];
+      const inner = cm[2] || '';
       const refM = /r="([A-Z]+)\d+"/.exec(attrs);
       if (!refM) continue;
       const cIdx = colToIdx(refM[1]);
@@ -231,6 +231,8 @@ function parseSheetGrid(xml, sst) {
   return rows;
 }
 
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
 function normalizeDateCell(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';
@@ -244,13 +246,46 @@ function normalizeDateCell(raw) {
     if (+m <= 12 && +d <= 31) return `${y}-${m}-${d}`;
     if (+d <= 12 && +m <= 31) return `${y}-${d}-${m}`;
   }
+  const dm = /^(\d{1,2})(?:st|nd|rd|th)?[\s-]+([a-z]{3,9})(?:[\s,-]+(\d{2,4}))?$/i.exec(s);
+  if (dm) {
+    const mon = MONTHS[dm[2].slice(0, 3).toLowerCase()];
+    if (mon) {
+      const day = dm[1].padStart(2, '0');
+      const mStr = String(mon).padStart(2, '0');
+      let yr = dm[3] ? (dm[3].length === 2 ? '20' + dm[3] : dm[3]) : TODAY.slice(0, 4);
+      if (!dm[3] && `${yr}-${mStr}-${day}` < TODAY) yr = String(Number(yr) + 1);
+      return `${yr}-${mStr}-${day}`;
+    }
+  }
   return s;
+}
+
+function detectColMap(headerCells) {
+  const findCol = (re, def) => {
+    const idx = headerCells.findIndex((c) => re.test(String(c || '').trim()));
+    return idx >= 0 ? idx : def;
+  };
+  return {
+    day: findCol(/^day\b/i, 0),
+    date: findCol(/date/i, 1),
+    prog: findCol(/program|itinerary|sightseeing/i, 2),
+    city: findCol(/overnight|city|dest/i, 3),
+    hotel: findCol(/hotel|property|stay/i, 4),
+    room: findCol(/room/i, 5),
+    tariff: findCol(/tar+if+f|cost|land|hotel\s*rate/i, 6),
+    transport: findCol(/transport|cab|vehicle\s*cost/i, 7),
+    vehicle: findCol(/vehicle/i, 8),
+    meal: findCol(/meal/i, 9),
+  };
 }
 
 function extractBlocksFromRows(sheetName, gridRows) {
   const blocks = [];
   let title = '';
-  let defaultMeta = { star: /4\s*star/i.test(sheetName) ? '4 Star' : /5\s*star/i.test(sheetName) ? '5 Star' : '3 Star', pax: 2, rooms: 1 };
+  const sheetStarM = /(\d+)\s*star/i.exec(sheetName);
+  const sheetStar = sheetStarM ? `${sheetStarM[1]} Star` : '';
+  let defaultMeta = { star: sheetStar || '3 Star', pax: null, rooms: null };
+  let explicitHeaderStar = '';
 
   for (let i = 0; i < gridRows.length; i++) {
     const row = gridRows[i];
@@ -258,33 +293,46 @@ function extractBlocksFromRows(sheetName, gridRows) {
     if (i <= 2 && lineTxt && !/^(day|date|programme)/i.test(row.cells[0] || '')) {
       if (!title && lineTxt.length > 4) title = lineTxt;
     }
-    const starM = /(\d\s*star)/i.exec(lineTxt);
-    if (starM) defaultMeta.star = starM[1].replace(/\s+/g, ' ').replace(/s/i, 'S');
+    const starM = /(\d+)\s*star/i.exec(lineTxt);
+    if (starM) {
+      explicitHeaderStar = `${starM[1]} Star`;
+      defaultMeta.star = explicitHeaderStar;
+    }
     const paxM = /(\d+)\s*(?:pax|adults?)/i.exec(lineTxt);
     if (paxM) defaultMeta.pax = Number(paxM[1]);
     const rmM = /(\d+)\s*rooms?/i.exec(lineTxt);
     if (rmM) defaultMeta.rooms = Number(rmM[1]);
 
     const c0 = (row.cells[0] || '').toLowerCase();
-    const c2 = (row.cells[2] || '').toLowerCase();
-    if (c0 === 'day' && (c2.includes('program') || (row.cells[4] || '').toLowerCase().includes('hotel'))) {
+    const rowTxtLow = lineTxt.toLowerCase();
+    if (c0 === 'day' && (rowTxtLow.includes('program') || rowTxtLow.includes('hotel'))) {
+      const cmap = detectColMap(row.cells);
       const blockRows = [];
       let marginPct = 15;
       let gstPct = 18;
-      let pax = defaultMeta.pax;
-      let rooms = defaultMeta.rooms;
-      let star = defaultMeta.star;
+      let pax = defaultMeta.pax || 2;
+      let rooms = defaultMeta.rooms || Math.max(1, Math.ceil(pax / 2));
+      let star = defaultMeta.star || '3 Star';
+      const headerPax = defaultMeta.pax;
+      const headerStar = explicitHeaderStar;
       let manualPerAdult = null;
       let reportedNet = null;
       let reportedMargin = null;
       let reportedGst = null;
       let reportedTotal = null;
       const blockWarnings = [];
+      if (sheetStar && headerStar && sheetStar !== headerStar) {
+        blockWarnings.push(`"${sheetName}": Worksheet tab says "${sheetStar}" while header text says "${headerStar}".`);
+      }
+      // Reset per-block header meta so consecutive stacked blocks don't inherit stale overrides
+      defaultMeta.pax = null;
+      defaultMeta.rooms = null;
+      explicitHeaderStar = '';
       let j = i + 1;
 
       while (j < gridRows.length) {
         const cur = gridRows[j].cells;
-        const first = (cur[0] || '').trim();
+        const first = (cur[cmap.day] || cur[0] || '').trim();
         const joined = cur.filter(Boolean).join(' ');
         if (/^day$/i.test(first)) break;
         if (/\d+\s*(pax|adults?|rooms?)/i.test(joined) && blockRows.length > 0 && !/margin|gst|net|total|per/i.test(joined)) {
@@ -294,51 +342,61 @@ function extractBlocksFromRows(sheetName, gridRows) {
           blockRows.push({
             rowNum: gridRows[j].rowNum,
             day: first.replace(/\s+/g, ' '),
-            date: normalizeDateCell(cur[1]),
-            prog: cur[2] || '',
-            city: cur[3] || '',
-            hotel: cur[4] || '',
-            room: cur[5] || '',
-            tariff: Number(String(cur[6] || '0').replace(/[^\d.]/g, '')) || 0,
-            transport: Number(String(cur[7] || '0').replace(/[^\d.]/g, '')) || 0,
-            vehicle: cur[8] || '',
-            meal: cur[9] || '',
+            date: normalizeDateCell(cur[cmap.date]),
+            prog: cur[cmap.prog] || '',
+            city: cur[cmap.city] || '',
+            hotel: cur[cmap.hotel] || '',
+            room: cur[cmap.room] || '',
+            tariff: Number(String(cur[cmap.tariff] || '0').replace(/[^\d.]/g, '')) || 0,
+            transport: Number(String(cur[cmap.transport] || '0').replace(/[^\d.]/g, '')) || 0,
+            vehicle: cur[cmap.vehicle] || '',
+            meal: cur[cmap.meal] || '',
           });
         } else {
-          const fTxt = cur.join(' ').toLowerCase();
-          if (fTxt.includes('net')) {
-            const rn = Number(String(cur[7] || cur[6] || '0').replace(/[^\d.]/g, ''));
-            if (rn > 0) reportedNet = rn;
-          } else if (fTxt.includes('margin')) {
-            const mp = Number(cur[6] || cur[5] || 0);
-            if (mp > 0 && mp <= 100) marginPct = mp;
-            const rmAmt = Number(String(cur[7] || '0').replace(/[^\d.]/g, ''));
-            if (rmAmt > 0) reportedMargin = rmAmt;
-          } else if (fTxt.includes('gst')) {
-            const gp = Number(cur[6] || cur[5] || 0);
-            if (gp > 0 && gp <= 100) gstPct = gp;
-            const rgAmt = Number(String(cur[7] || '0').replace(/[^\d.]/g, ''));
-            if (rgAmt > 0) reportedGst = rgAmt;
-          } else if (fTxt.includes('per adult') || fTxt.includes('per person')) {
-            const px = Number(cur[6] || cur[5] || 0);
-            if (px > 0) {
-              if (defaultMeta.pax && px !== defaultMeta.pax) {
-                blockWarnings.push(`"${sheetName}": Header lists ${defaultMeta.pax} pax but Per Adult row divides by ${px} pax.`);
+          const labelIdx = cur.findIndex((c) => /net|margin|gst|total|per adult|per person/i.test(String(c || '')));
+          if (labelIdx >= 0) {
+            const lbl = String(cur[labelIdx]).toLowerCase();
+            const numsAfter = cur
+              .slice(labelIdx + 1)
+              .map((v, off) => ({ idx: labelIdx + 1 + off, num: Number(String(v || '').replace(/[^\d.]/g, '')) }))
+              .filter((x) => String(cur[x.idx] || '').trim() !== '' && Number.isFinite(x.num) && x.num > 0);
+
+            if (lbl.includes('net')) {
+              const amt = numsAfter[numsAfter.length - 1]?.num;
+              if (amt) reportedNet = amt;
+            } else if (lbl.includes('margin')) {
+              const pct = numsAfter.find((x) => x.num <= 100)?.num;
+              if (pct !== undefined) marginPct = pct;
+              const amt = numsAfter.find((x) => x.num > 100 || (numsAfter.length > 1 && x.idx > numsAfter[0].idx))?.num;
+              if (amt) reportedMargin = amt;
+            } else if (lbl.includes('gst')) {
+              const pct = numsAfter.find((x) => x.num <= 100)?.num;
+              if (pct !== undefined) gstPct = pct;
+              const amt = numsAfter.find((x) => x.num > 100 || (numsAfter.length > 1 && x.idx > numsAfter[0].idx))?.num;
+              if (amt) reportedGst = amt;
+            } else if (lbl.includes('per adult') || lbl.includes('per person')) {
+              const px = numsAfter.find((x) => x.num >= 1 && x.num <= 60)?.num;
+              if (px) {
+                if (headerPax && px !== headerPax) {
+                  blockWarnings.push(`"${sheetName}": Header lists ${headerPax} pax but Per Adult row divides by ${px} pax.`);
+                }
+                pax = px;
+                if (!defaultMeta.rooms) rooms = Math.max(1, rooms);
               }
-              pax = px;
+              const largeNums = numsAfter.filter((x) => x.num > 60);
+              if (largeNums.length >= 2) manualPerAdult = Math.round(largeNums[largeNums.length - 1].num);
+            } else if (lbl.includes('total')) {
+              const amt = numsAfter[numsAfter.length - 1]?.num;
+              if (amt) reportedTotal = amt;
             }
-            const ov = Number(String(cur[8] || '').replace(/[^\d.]/g, ''));
-            if (ov > 0) manualPerAdult = ov;
-          } else if (fTxt.includes('total')) {
-            const rt = Number(String(cur[7] || cur[6] || '0').replace(/[^\d.]/g, ''));
-            if (rt > 0) reportedTotal = rt;
           }
         }
         j++;
       }
 
       if (blockRows.length) {
-        const veh = blockRows.find((r) => r.vehicle)?.vehicle || 'Custom';
+        const vehList = [...new Set(blockRows.map((r) => String(r.vehicle || '').trim()).filter(Boolean))];
+        const veh = vehList.join(' ').replace(/\s+/g, ' ').trim() || 'Custom';
         const opt = {
           label: `${star} · ${veh} (${pax} pax)`,
           star,
@@ -350,6 +408,7 @@ function extractBlocksFromRows(sheetName, gridRows) {
           roundRule: 'exact',
           manualPerAdult,
           rows: blockRows,
+          vehLabel: veh,
         };
         const priced = { ...opt, ...computeOptionPricing(opt), blockWarnings };
         if (reportedNet && Math.abs(reportedNet - priced.netCost) > 2) {
@@ -405,7 +464,7 @@ export function parseXlsxWorkbook(buf) {
         ...b,
         sheetName: sName,
         blockIndex: bIdx,
-        label: `${sName}${suffix} · ${b.rows.find((r) => r.vehicle)?.vehicle || b.star}`,
+        label: `${sName}${suffix} · ${b.vehLabel || b.star}`,
       });
     });
   });
