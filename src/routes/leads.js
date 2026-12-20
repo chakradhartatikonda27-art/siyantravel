@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/database.js';
-import { addDays, fd, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
+import { addDays, fd, HttpError, json, logActivity, logAudit, nextTableId, normalizePhone, readBody, TODAY } from '../helpers.js';
 
 export function registerLeadRoutes(router) {
   router.add(
@@ -13,6 +13,16 @@ export function registerLeadRoutes(router) {
         throw new HttpError(400, 'Valid name and 10-digit phone number are required.');
       }
       const lead = withTransaction((db) => {
+        if (!b.allowDuplicate) {
+          const np = normalizePhone(phone);
+          const dup = db
+            .prepare("SELECT id, name, phone FROM leads WHERE status NOT IN ('Converted', 'Lost')")
+            .all()
+            .find((l) => np.length >= 10 && normalizePhone(l.phone) === np);
+          if (dup) {
+            throw new HttpError(409, `Active lead already exists for this phone number: ${dup.name} (${dup.id}).`);
+          }
+        }
         const pkgId = String(b.pkg || 'P1');
         const p = db.prepare('SELECT price FROM packages WHERE id = ?').get(pkgId);
         if (!p) throw new HttpError(404, 'Package not found');

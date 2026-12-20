@@ -73,11 +73,31 @@ export function logAudit(db, actor, action, target = '') {
   db.prepare('INSERT INTO audit_logs (actor, action, target) VALUES (?, ?, ?)').run(actor, action, target);
 }
 
+export function normalizePhone(p) {
+  const digits = String(p || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+export function findCustomerByMatch(db, phone, name) {
+  const np = normalizePhone(phone);
+  if (np.length >= 10) {
+    const all = db.prepare('SELECT * FROM customers').all();
+    const byPhone = all.find((c) => normalizePhone(c.phone) === np);
+    if (byPhone) return byPhone;
+  }
+  const cleanName = String(name || '').trim().toLowerCase();
+  if (cleanName) {
+    return db.prepare('SELECT * FROM customers WHERE lower(trim(name)) = ? LIMIT 1').get(cleanName) || null;
+  }
+  return null;
+}
+
 export function waAutoDb(db, name, text) {
-  let conv = db.prepare('SELECT id FROM conversations WHERE customer_name = ? LIMIT 1').get(name);
+  const cleanName = String(name || '').trim();
+  let conv = db.prepare('SELECT id FROM conversations WHERE lower(trim(customer_name)) = ? LIMIT 1').get(cleanName.toLowerCase());
   if (!conv) {
     const id = nextTableId(db, 'conversations', 'id', 'M', 1);
-    db.prepare('INSERT INTO conversations (id, customer_name, channel) VALUES (?, ?, ?)').run(id, name, 'WhatsApp');
+    db.prepare('INSERT INTO conversations (id, customer_name, channel) VALUES (?, ?, ?)').run(id, cleanName, 'WhatsApp');
     conv = { id };
   } else {
     db.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?").run(conv.id);

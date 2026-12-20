@@ -87,7 +87,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v11/);
+    assert.match(sw.text, /yatralane-shell-v13/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -540,7 +540,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     // Customer & Co-travellers CRUD
     const custAdd = await req('POST', '/api/customers', {
       name: 'Raghav Joshi',
-      phone: '9848066554',
+      phone: '9848066559',
       city: 'Pune',
     }, ownerToken);
     assert.equal(custAdd.status, 201);
@@ -1109,5 +1109,126 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal((await req('DELETE', `/api/quotations/${stgConf.data.quote.id}`, undefined, ownerToken)).status, 200);
     assert.equal((await req('DELETE', `/api/planner/trips/${stgConf.data.trip.id}`, undefined, ownerToken)).status, 200);
     assert.equal((await req('DELETE', `/api/rate-cards/${vRc.data.rate.id}`, undefined, ownerToken)).status, 200);
+  });
+
+  it('verifies zero duplicates and full cross-module workflow across all 5 logins + public portal', async () => {
+    const login = async (email) => {
+      const r = await req('POST', '/api/auth/login', { email, password: 'demo123' });
+      assert.equal(r.status, 200, `Login failed for ${email}`);
+      return r.data.token;
+    };
+    const [ownTok, mgrTok, execTok, coordTok] = await Promise.all([
+      login('owner@bluepeak.example'),
+      login('kiran@bluepeak.example'),
+      login('meghana@bluepeak.example'),
+      login('arjun@bluepeak.example'),
+    ]);
+
+    // 1. Verify seeded TR-101 & Q-2051 cross-links
+    const boot = await req('GET', '/api/bootstrap', undefined, ownTok);
+    assert.ok(boot.data.TRIPS.some((t) => t.id === 'TR-101' && t.cust_id === 'C1'));
+    assert.equal(boot.data.Q.find((q) => q.id === 'Q-2051')?.lead, 'L1');
+
+    // 2. Duplicate prevention across Website Enquiry, CRM Lead, Customer, and Double Conversion
+    const web1 = await req('POST', '/api/public/enquiries', {
+      name: 'Pranav Rao', phone: '98480 77111', pkg: 'P2', pax: 2, msg: 'First click',
+    });
+    assert.equal(web1.status, 201);
+    const web2 = await req('POST', '/api/public/enquiries', {
+      name: 'Pranav Rao', phone: '+91 9848077111', pkg: 'P2', pax: 2, msg: 'Accidental double submit',
+    });
+    assert.equal(web2.status, 201);
+    assert.equal(web2.data.lead.id, web1.data.lead.id); // Deduplicated!
+
+    const dupLead = await req('POST', '/api/leads', {
+      name: 'Pranav Copy', phone: '9848077111', pkg: 'P1', pax: 2,
+    }, execTok);
+    assert.equal(dupLead.status, 409);
+
+    const dupCust = await req('POST', '/api/customers', {
+      name: 'Raghav Duplicate', phone: '+91 98490-45001', city: 'Vizag',
+    }, execTok);
+    assert.equal(dupCust.status, 409);
+
+    // 3. Full Handover E2E: Public Appt -> Exec Confirm & Lead -> Coord Trip Plan & Verify -> Manager Approve -> Exec Quote -> Public Accept -> Coord Alloc -> Accountant Pay & Invoice -> Public Track
+    const ap = await req('POST', '/api/public/appointments', {
+      name: 'Neha Kapoor', phone: '98480 77222', date: '2026-12-22', time: '03:00 pm', mode: 'Video call', topic: 'Goa Honeymoon',
+    });
+    assert.equal(ap.status, 201);
+
+    const apConf = await req('PATCH', `/api/appointments/${ap.data.appointment.id}`, { status: 'Confirmed' }, execTok);
+    assert.equal(apConf.status, 200);
+
+    const ldRes = await req('POST', '/api/leads', {
+      name: 'Neha Kapoor', phone: '98480 77222', pkg: 'P4', pax: 2, source: 'Website', owner: 'Meghana', note: 'From Appt',
+    }, execTok);
+    assert.equal(ldRes.status, 201);
+    const ldId = ldRes.data.lead.id;
+
+    // Seed C1 -> wait: create customer once first so Trip Plan auto-links existing customer by Lead phone!
+    const nehaCust = await req('POST', '/api/customers', {
+      name: 'Neha Kapoor', phone: '98480 77222', email: 'neha@example.com', city: 'Hyderabad',
+    }, execTok);
+    assert.equal(nehaCust.status, 201);
+
+    const tripRes = await req('POST', '/api/planner/trips', {
+      title: 'Neha & Sid Goa Escape', lead_id: ldId, dest: 'Goa', start_city: 'Hyderabad', start_date: '2027-02-10', nights: 3, adults: 2, rooms: 1,
+    }, coordTok);
+    assert.equal(tripRes.status, 201);
+    assert.equal(tripRes.data.trip.cust_id, nehaCust.data.customer.id); // Auto-linked, no duplicate!
+    const trId = tripRes.data.trip.id;
+    const optId = tripRes.data.trip.options[0].id;
+
+    const costAdd = await req('PUT', `/api/planner/trips/${trId}/options/${optId}/costs`, {
+      items: [
+        { category: 'hotel', item_name: 'Taj Holiday Village', city: 'Goa', spec: 'Sea Cottages', meal_plan: 'CP', calc_mode: 'nightly', qty: 1, units: 3, unit_rate: 8000 },
+        { category: 'transport', item_name: 'Ertiga AC', city: 'Goa', calc_mode: 'lump_sum', qty: 1, units: 1, unit_rate: 6000 },
+      ],
+    }, coordTok);
+    assert.equal(costAdd.status, 200);
+    assert.equal(costAdd.data.trip.options[0].base_cost, 30000);
+
+    // Coord verifies costs, cannot approve (403); Sales Manager approves (200)
+    assert.equal((await req('POST', `/api/planner/trips/${trId}/verify`, {}, coordTok)).status, 200);
+    assert.equal((await req('POST', `/api/planner/trips/${trId}/approve`, {}, coordTok)).status, 403);
+    assert.equal((await req('POST', `/api/planner/trips/${trId}/approve`, {}, mgrTok)).status, 200);
+
+    // Sales Exec publishes & locks Sent quote
+    const pq = await req('POST', `/api/planner/trips/${trId}/publish-quote`, { status: 'Sent' }, execTok);
+    assert.equal(pq.status, 201);
+    const qId = pq.data.quote.id;
+
+    // Customer views & accepts quote online -> links existing Customer (no duplicate!) & converts Booking
+    const pubQ = await req('GET', `/api/public/quotations/${qId}`);
+    assert.equal(pubQ.status, 200);
+    const acc = await req('POST', `/api/public/quotations/${qId}/accept`, { optionIndex: 0 });
+    assert.equal(acc.status, 200);
+    const bkId = acc.data.bookingId;
+
+    // Double conversion via CRM must fail 409 (no duplicate booking!)
+    const dblConv = await req('POST', `/api/quotations/${qId}/convert`, {}, ownTok);
+    assert.equal(dblConv.status, 409);
+
+    // Coordinator allocates room/seat; Accountant collects payment + issues POS invoice
+    assert.equal((await req('PUT', `/api/bookings/${bkId}/allocations`, {
+      allocs: [{ traveller: 'Neha Kapoor', room: 'Villa-12', seat: 'SUV-1', meal: 'Veg' }],
+    }, coordTok)).status, 200);
+
+    const payRes = await req('POST', `/api/bookings/${bkId}/payments`, { a: 15000, m: 'UPI' }, accountantToken);
+    assert.equal(payRes.status, 201);
+
+    const invRes = await req('POST', '/api/billing/charge', {
+      name: 'Neha Kapoor', phone: '98480 77222', cart: [{ n: 'Goa Resort Package', qty: 1, p: 34248 }],
+      disc: 0, gst: 5, recv: 15000, mode: 'UPI',
+    }, accountantToken);
+    assert.equal(invRes.status, 201);
+    assert.equal(invRes.data.newCustomer, null); // Reused existing customer!
+
+    // Customer Self-Service Tracker confirms end-to-end linkage
+    const trk = await req('POST', '/api/public/track', { bookingId: bkId, phone: '7222' });
+    assert.equal(trk.status, 200);
+    assert.equal(trk.data.customer.name, 'Neha Kapoor');
+    assert.equal(trk.data.booking.pays[0].a, 15000);
+    assert.equal(trk.data.booking.allocs[0].room, 'Villa-12');
   });
 });

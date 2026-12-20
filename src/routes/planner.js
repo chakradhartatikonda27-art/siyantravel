@@ -1,5 +1,5 @@
 import { withTransaction, getDb } from '../../db/database.js';
-import { addDays, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
+import { addDays, findCustomerByMatch, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
 import { computeCostItem, computePlannerOption } from '../lib/costing.js';
 import { buildSpreadsheetMlExport, sanitizeSheetForClient } from './excel.js';
 
@@ -169,11 +169,19 @@ export function registerPlannerRoutes(router) {
       if (cust_id && !db.prepare('SELECT 1 FROM customers WHERE id = ?').get(cust_id)) {
         throw new HttpError(404, 'Selected customer not found.');
       }
+      let resolvedCustId = cust_id;
+      if (!resolvedCustId && lead_id) {
+        const ld = db.prepare('SELECT name, phone FROM leads WHERE id = ?').get(lead_id);
+        if (ld) {
+          const matched = findCustomerByMatch(db, ld.phone, ld.name);
+          if (matched) resolvedCustId = matched.id;
+        }
+      }
       const id = nextTableId(db, 'trips', 'id', 'TR-', 101);
       db.prepare(
         `INSERT INTO trips (id, cust_id, lead_id, template_pkg_id, title, dest, start_city, start_date, end_date, nights, adults, children, infants, rooms, trip_type, status, created_by, assigned_to, updated_by, internal_notes)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Planning', ?, ?, ?, ?)`
-      ).run(id, cust_id, lead_id, template_pkg_id, title, dest, start_city, start_date, end_date, nights, adults, children, infants, rooms, trip_type, user.n, assigned_to, user.n, internal_notes);
+      ).run(id, resolvedCustId, lead_id, template_pkg_id, title, dest, start_city, start_date, end_date, nights, adults, children, infants, rooms, trip_type, user.n, assigned_to, user.n, internal_notes);
 
       const tplPkg = template_pkg_id ? db.prepare('SELECT * FROM packages WHERE id = ?').get(template_pkg_id) : null;
       const tplDays = template_pkg_id

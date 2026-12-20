@@ -1,5 +1,5 @@
 import { getDb, withTransaction } from '../../db/database.js';
-import { addDays, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
+import { addDays, findCustomerByMatch, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
 import { buildSpreadsheetMlExport, sanitizeSheetForClient } from './excel.js';
 
 const ADD = [
@@ -133,6 +133,7 @@ export function registerQuotationRoutes(router) {
       const out = withTransaction((db) => {
         const q = db.prepare('SELECT * FROM quotations WHERE id = ?').get(params.id);
         if (!q) throw new HttpError(404, 'Quotation not found');
+        if (q.done) throw new HttpError(409, 'This quotation has already been converted to a booking.');
 
         let sheet = {};
         try { sheet = JSON.parse(q.sheet_json || '{}'); } catch {}
@@ -152,7 +153,8 @@ export function registerQuotationRoutes(router) {
           }
         }
 
-        let cust = db.prepare('SELECT * FROM customers WHERE name = ? LIMIT 1').get(q.name);
+        const linkedTrip = q.trip_id ? db.prepare('SELECT cust_id FROM trips WHERE id = ?').get(q.trip_id) : null;
+        let cust = (linkedTrip?.cust_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(linkedTrip.cust_id) : null) || findCustomerByMatch(db, q.phone, q.name);
         let newCustomer = null;
         if (!cust) {
           const cid = nextTableId(db, 'customers', 'id', 'C', 1);
@@ -201,7 +203,11 @@ export function registerQuotationRoutes(router) {
             bid, cust.id, q.trip_id
           );
         }
-        db.prepare("UPDATE leads SET status = 'Converted' WHERE name = ?").run(q.name);
+        if (q.lead_id) {
+          db.prepare("UPDATE leads SET status = 'Converted' WHERE id = ?").run(q.lead_id);
+        } else {
+          db.prepare("UPDATE leads SET status = 'Converted' WHERE lower(trim(name)) = ?").run(String(q.name || '').trim().toLowerCase());
+        }
         logActivity(db, `Booking ${bid} created for ${q.name}${optLabel ? ' (' + optLabel + ')' : ''}`, 'ticket');
         logAudit(db, user.n, `Converted quote ${q.id} to ${bid}`, optLabel || q.name);
 

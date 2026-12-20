@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/database.js';
-import { HttpError, inr, json, logActivity, nextTableId, readBody, TODAY } from '../helpers.js';
+import { findCustomerByMatch, HttpError, inr, json, logActivity, nextTableId, readBody, TODAY } from '../helpers.js';
 
 export function registerBillingRoutes(router) {
   router.add(
@@ -44,8 +44,7 @@ export function registerBillingRoutes(router) {
 
         let newCustomer = null;
         if (nm && ph) {
-          const digits = ph.replace(/\D/g, '');
-          const existing = db.prepare('SELECT id, phone FROM customers').all().find((c) => c.phone.replace(/\D/g, '') === digits);
+          const existing = findCustomerByMatch(db, ph, '');
           if (!existing) {
             const cid = nextTableId(db, 'customers', 'id', 'C', 1);
             db.prepare('INSERT INTO customers (id, name, phone, email, city, prefs) VALUES (?, ?, ?, ?, ?, ?)').run(

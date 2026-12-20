@@ -1,5 +1,5 @@
 import { withTransaction, getDb } from '../../db/database.js';
-import { addDays, fd, HttpError, inr, json, logActivity, logAudit, nextTableId, readBody, TODAY, waAutoDb } from '../helpers.js';
+import { addDays, fd, findCustomerByMatch, HttpError, inr, json, logActivity, logAudit, nextTableId, normalizePhone, readBody, TODAY, waAutoDb } from '../helpers.js';
 import { hydrateSettings, loadPackages } from './bootstrap.js';
 import { stripSheetForPublic } from './excel.js';
 
@@ -27,17 +27,27 @@ export function registerPublicRoutes(router) {
       const settings = hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
       const activeSeason = settings?.season?.theme && settings.season.theme !== 'none' ? settings.season.theme : '';
       const budget = Number(body.budget) || p.price * pax;
-      const id = nextTableId(db, 'leads', 'id', 'L', 1);
-      db.prepare(
-        `INSERT INTO leads (id, name, phone, email, pkg_id, travel_date, pax, budget, source, owner, status, follow_up, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Kiran', 'New', ?, ?)`
-      ).run(id, name, phone, email, p.id, date, pax, budget, source, TODAY, TODAY);
+      const np = normalizePhone(phone);
+      const dupLead = np.length >= 10
+        ? db.prepare("SELECT * FROM leads WHERE pkg_id = ? AND created_at = ? AND status IN ('New', 'Contacted') ORDER BY rowid DESC").all(p.id, TODAY).find((l) => normalizePhone(l.phone) === np)
+        : null;
+      const id = dupLead ? dupLead.id : nextTableId(db, 'leads', 'id', 'L', 1);
+      if (!dupLead) {
+        db.prepare(
+          `INSERT INTO leads (id, name, phone, email, pkg_id, travel_date, pax, budget, source, owner, status, follow_up, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Kiran', 'New', ?, ?)`
+        ).run(id, name, phone, email, p.id, date, pax, budget, source, TODAY, TODAY);
+      } else if (msg) {
+        db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(id, 'Just now', 'Follow-up web enquiry: ' + msg);
+      }
 
       const noteParts = [`${source === 'WhatsApp' ? 'WhatsApp package selection' : 'Enquiry from the website'} (${p.name})`];
       if (aiSummary) noteParts.push('AI Plan: ' + aiSummary);
       if (msg) noteParts.push(msg);
       const noteText = noteParts.join(' · ');
-      db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(id, 'Just now', noteText);
+      if (!dupLead) {
+        db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(id, 'Just now', noteText);
+      }
 
       const seasonHint = activeSeason ? ` Great choice for ${activeSeason} season!` : '';
       const reply = source === 'WhatsApp'
@@ -204,7 +214,8 @@ export function registerPublicRoutes(router) {
         }
       }
 
-      let cust = db.prepare('SELECT * FROM customers WHERE name = ? LIMIT 1').get(q.name);
+      const linkedTrip = q.trip_id ? db.prepare('SELECT cust_id FROM trips WHERE id = ?').get(q.trip_id) : null;
+      let cust = (linkedTrip?.cust_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(linkedTrip.cust_id) : null) || findCustomerByMatch(db, q.phone, q.name);
       if (!cust) {
         const cid = nextTableId(db, 'customers', 'id', 'C', 1);
         db.prepare('INSERT INTO customers (id, name, phone, email, city, prefs) VALUES (?, ?, ?, ?, ?, ?)').run(
@@ -245,7 +256,11 @@ export function registerPublicRoutes(router) {
           bid, cust.id, q.trip_id
         );
       }
-      db.prepare("UPDATE leads SET status = 'Converted' WHERE name = ?").run(q.name);
+      if (q.lead_id) {
+        db.prepare("UPDATE leads SET status = 'Converted' WHERE id = ?").run(q.lead_id);
+      } else {
+        db.prepare("UPDATE leads SET status = 'Converted' WHERE lower(trim(name)) = ?").run(String(q.name || '').trim().toLowerCase());
+      }
       waAutoDb(
         db,
         q.name,

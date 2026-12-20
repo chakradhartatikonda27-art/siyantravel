@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withTransaction } from '../../db/database.js';
-import { HttpError, json, logAudit, nextTableId, readBody } from '../helpers.js';
+import { findCustomerByMatch, HttpError, json, logAudit, nextTableId, readBody } from '../helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_DIR =
@@ -21,6 +21,12 @@ export function registerCustomerRoutes(router) {
         throw new HttpError(400, 'Valid name and 10-digit phone number are required.');
       }
       const customer = withTransaction((db) => {
+        if (!b.allowDuplicate) {
+          const dup = findCustomerByMatch(db, phone, '');
+          if (dup) {
+            throw new HttpError(409, `Customer already exists with this phone number: ${dup.name} (${dup.id}).`);
+          }
+        }
         const id = nextTableId(db, 'customers', 'id', 'C', 1);
         const email = String(b.email || '');
         const city = String(b.city || '');

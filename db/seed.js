@@ -1,12 +1,6 @@
 import { getDb, withTransaction } from './database.js';
 import { hashPassword } from '../src/auth.js';
 
-const ALL_ROUTES = [
-  'dashboard', 'leads', 'appointments', 'customers', 'packages', 'quotations',
-  'bookings', 'trips', 'itinerary', 'operations', 'vendors', 'finance',
-  'billing', 'marketing', 'communication', 'reports', 'automation', 'workspace',
-];
-
 const days = (arr) =>
   arr.map((s) => {
     const [t, loc, acts, meals] = s.split('|');
@@ -369,19 +363,19 @@ export function seedDatabase({ force = false } = {}) {
     );
     E.forEach((a, i) => insertExp.run('E' + (i + 1), a[0], a[1], a[2], a[3], a[4]));
 
-    // 9. Quotations
+    // 9. Quotations (linked to Leads)
     const Q = [
-      { id: 'Q-2050', name: 'Lakshmi Prasanna', phone: '98480 12003', pkg: 'P2', pax: 4, date: '2026-12-01', total: 111600, status: 'Accepted', v: 1, d: '2026-10-12', done: 1 },
-      { id: 'Q-2051', name: 'Harika Reddy', phone: '98480 12001', pkg: 'P5', pax: 2, date: '2027-01-10', total: 113400, status: 'Sent', v: 1, d: '2026-12-01', done: 0 },
-      { id: 'Q-2052', name: 'Vamsi Krishna', phone: '98480 12002', pkg: 'P6', pax: 4, date: '2026-12-20', total: 189000, status: 'Viewed', v: 2, d: '2026-12-02', done: 0 },
-      { id: 'Q-2053', name: 'Imran Basha', phone: '98480 12014', pkg: 'P2', pax: 3, date: '2027-01-18', total: 87885, status: 'Sent', v: 1, d: '2026-11-29', done: 0 },
+      { id: 'Q-2050', name: 'Lakshmi Prasanna', phone: '98480 12003', pkg: 'P2', pax: 4, date: '2026-12-01', total: 111600, status: 'Accepted', v: 1, d: '2026-10-12', done: 1, lead: 'L3' },
+      { id: 'Q-2051', name: 'Harika Reddy', phone: '98480 12001', pkg: 'P5', pax: 2, date: '2027-01-10', total: 113400, status: 'Sent', v: 1, d: '2026-12-01', done: 0, lead: 'L1' },
+      { id: 'Q-2052', name: 'Vamsi Krishna', phone: '98480 12002', pkg: 'P6', pax: 4, date: '2026-12-20', total: 189000, status: 'Viewed', v: 2, d: '2026-12-02', done: 0, lead: 'L2' },
+      { id: 'Q-2053', name: 'Imran Basha', phone: '98480 12014', pkg: 'P2', pax: 3, date: '2027-01-18', total: 87885, status: 'Sent', v: 1, d: '2026-11-29', done: 0, lead: 'L14' },
     ];
     const insertQ = tx.prepare(
       `INSERT INTO quotations (id, name, phone, pkg_id, pax, travel_date, add_json, disc, gst, terms, total, status, version, created_at, done, lead_id)
-       VALUES (?, ?, ?, ?, ?, ?, '{}', 0, 5, '30% advance to confirm, balance 7 days before travel.', ?, ?, ?, ?, ?, NULL)`
+       VALUES (?, ?, ?, ?, ?, ?, '{}', 0, 5, '30% advance to confirm, balance 7 days before travel.', ?, ?, ?, ?, ?, ?)`
     );
     for (const q of Q) {
-      insertQ.run(q.id, q.name, q.phone, q.pkg, q.pax, q.date, q.total, q.status, q.v, q.d, q.done);
+      insertQ.run(q.id, q.name, q.phone, q.pkg, q.pax, q.date, q.total, q.status, q.v, q.d, q.done, q.lead);
     }
 
     // 10. Activities
@@ -584,6 +578,38 @@ export function seedDatabase({ force = false } = {}) {
       ['RC11', 'vehicle', 'Maharaja Tempo', 'Karnataka / All', 'Tempo Traveller', '12-14 Seater Pushback', 'EP', 55000, 'per trip', 'Group tour'],
       ['RC12', 'vehicle', 'Ertiga AC', 'Rajasthan / All', 'MUV', '6 Seater', 'EP', 4200, 'per day', 'City + highway'],
     ].forEach((r) => insRc.run(...r));
+
+    // 17. Sample Interlinked Trip Plan (TR-101) for Raghav Gupta (C1)
+    tx.prepare(
+      `INSERT INTO trips (id, cust_id, dest, start_city, start_date, end_date, nights, adults, children, infants, rooms, trip_type, status, created_by, assigned_to, updated_by, verified_by, verified_at, internal_notes, title)
+       VALUES ('TR-101', 'C1', 'Gokarna · Udupi', 'Mangalore', '2027-01-12', '2027-01-14', 2, 4, 0, 0, 2, 'Family', 'Cost Verified', 'Sravani', 'Kiran', 'Kiran', 'Kiran', '2026-12-03', 'Vegetarian coastal family circuit with Innova AC', 'Raghav Gupta · Coastal Karnataka')`
+    ).run();
+    const tdIns = tx.prepare(
+      'INSERT INTO trip_days (trip_id, sort_order, day_label, travel_date, programme, start_loc, end_loc, overnight, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    const d1 = Number(tdIns.run('TR-101', 0, 'Day 1', '2027-01-12', 'Arrival Mangalore - Drive to Udupi Sri Krishna Temple', 'Mangalore', 'Udupi', 'Udupi', 'Evening Malpe Beach sunset').lastInsertRowid);
+    const d2 = Number(tdIns.run('TR-101', 1, 'Day 2', '2027-01-13', 'Udupi - Murudeshwar Temple - Gokarna Om Beach', 'Udupi', 'Gokarna', 'Gokarna', 'Include Netrani viewpoint').lastInsertRowid);
+    tdIns.run('TR-101', 2, 'Day 3', '2027-01-14', 'Mirjan Fort & Mangalore Drop', 'Gokarna', 'Mangalore', '', 'Evening flight departure');
+    tx.prepare('INSERT INTO trip_activities (trip_day_id, title, category) VALUES (?, ?, ?)').run(d1, 'Udupi Sri Krishna Temple Darshan', 'Activity');
+    tx.prepare('INSERT INTO trip_activities (trip_day_id, title, category) VALUES (?, ?, ?)').run(d2, 'Murudeshwar Gopura Lift Ticket', 'Entry Ticket');
+
+    const optIns = tx.prepare(
+      `INSERT INTO quotation_options (id, trip_id, option_name, star_category, adults, rooms, is_selected, pricing_mode, markup_type, markup_val, gst_pct, round_rule, base_cost, markup_amt, tax_amt, selling_total, per_adult)
+       VALUES (?, 'TR-101', ?, ?, 4, 2, ?, 'margin_gst', 'pct', ?, 18, 'ceil100', ?, ?, ?, ?, ?)`
+    );
+    optIns.run('OPT-1001', '3 Star Comfort · Innova Crysta', '3 Star', 1, 12, 34300, 4116, 741, 39157, 9800);
+    optIns.run('OPT-1002', '4 Star Premium · Innova Crysta', '4 Star', 0, 15, 45700, 6855, 1234, 53789, 13500);
+
+    const ciIns = tx.prepare(
+      `INSERT INTO trip_cost_items (trip_id, option_id, trip_day_id, category, rate_card_id, item_name, city, spec, meal_plan, calc_mode, qty, units, unit_rate, computed_total)
+       VALUES ('TR-101', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    ciIns.run('OPT-1001', d1, 'hotel', 'RC3', 'Sri Durga Paradise', 'Udupi', 'Deluxe', 'CP', 'nightly', 2, 1, 5800, 11600);
+    ciIns.run('OPT-1001', d2, 'hotel', 'RC1', 'Hotel Om International', 'Gokarna', 'Deluxe Room', 'CP', 'nightly', 2, 1, 6350, 12700);
+    ciIns.run('OPT-1001', d1, 'transport', 'RC9', 'Innova Crysta (3 Days)', 'Karnataka', '6+1 AC', 'EP', 'lump_sum', 1, 1, 10000, 10000);
+    ciIns.run('OPT-1002', d1, 'hotel', 'RC4', 'The Ocean Pearl', 'Udupi', 'Deluxe Room', 'CP', 'nightly', 2, 1, 11500, 23000);
+    ciIns.run('OPT-1002', d2, 'hotel', 'RC1', 'Hotel Om International', 'Gokarna', 'Sea View', 'MAP', 'nightly', 2, 1, 6350, 12700);
+    ciIns.run('OPT-1002', d1, 'transport', 'RC9', 'Innova Crysta (3 Days)', 'Karnataka', '6+1 AC', 'EP', 'lump_sum', 1, 1, 10000, 10000);
   });
 
   return true;
