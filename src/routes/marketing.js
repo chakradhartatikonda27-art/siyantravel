@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/database.js';
-import { addDays, HttpError, json, logActivity, nextTableId, readBody, TODAY, waAutoDb } from '../helpers.js';
+import { addDays, HttpError, json, logActivity, nextTableId, normalizePhone, readBody, TODAY, waAutoDb } from '../helpers.js';
 
 const STAFF = ['Sravani', 'Kiran', 'Meghana', 'Arjun'];
 
@@ -33,9 +33,19 @@ export function registerMarketingRoutes(router) {
           db.prepare('SELECT key FROM lead_channels WHERE enabled = 1').all().map((r) => r.key)
         );
         const got = pool.filter((p) => (key === 'all' ? enabledChannels.has(p.src) : p.src === key && enabledChannels.has(p.src)));
+        const existingPhones = new Set(
+          db
+            .prepare("SELECT phone FROM leads WHERE status NOT IN ('Converted', 'Lost')")
+            .all()
+            .map((r) => normalizePhone(r.phone))
+            .filter((ph) => ph.length >= 10)
+        );
         const createdLeads = [];
         got.forEach((p, idx) => {
           db.prepare('DELETE FROM lead_pool WHERE id = ?').run(p.id);
+          const np = normalizePhone(p.phone);
+          if (np.length >= 10 && existingPhones.has(np)) return;
+          if (np.length >= 10) existingPhones.add(np);
           const pkg = db.prepare('SELECT price FROM packages WHERE id = ?').get(p.pkg_id);
           const budget = p.pax * (pkg ? pkg.price : 15000);
           const id = nextTableId(db, 'leads', 'id', 'L', 1);

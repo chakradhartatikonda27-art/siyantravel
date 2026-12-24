@@ -2,8 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { hasPermission } from '../auth.js';
 import { getDb, withTransaction } from '../../db/database.js';
-import { addDays, HttpError, json, logActivity, logAudit, nextTableId, readBody, TODAY } from '../helpers.js';
+import { addDays, HttpError, json, logActivity, logAudit, nextTableId, normalizePhone, readBody, TODAY } from '../helpers.js';
 import { hydrateTrip, tripToQuoteSheet } from './planner.js';
 
 export function computeOptionPricing(opt = {}) {
@@ -573,6 +574,171 @@ export function buildSpreadsheetMlExport(qRow, sheet) {
 </Workbook>`;
 }
 
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQ = false;
+  const src = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQ) {
+      if (ch === '"' && src[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQ = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQ = true;
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell.trim());
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length || row.length) {
+    row.push(cell.trim());
+    if (row.some(Boolean)) rows.push(row);
+  }
+  return rows.map((cells, idx) => ({ rowNum: idx + 1, cells }));
+}
+
+function extractLeadImportRows(db, buf, fileName) {
+  const isZip = buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b;
+  let grid = [];
+  if (isZip || /\.xlsx$/i.test(fileName)) {
+    const entries = unzipEntries(buf);
+    const sstXml = entries.get('xl/sharedStrings.xml')?.toString('utf8') || '';
+    const sst = sstXml ? parseSharedStrings(sstXml) : [];
+    const sheetPath = [...entries.keys()]
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
+      .sort((a, b) => Number(/\d+/.exec(a)[0]) - Number(/\d+/.exec(b)[0]))[0];
+    if (!sheetPath) throw new HttpError(400, 'No worksheet found inside this .xlsx file.');
+    grid = parseSheetGrid(entries.get(sheetPath).toString('utf8'), sst);
+  } else {
+    grid = parseCsvRows(buf.toString('utf8'));
+  }
+
+  let hdrIdx = -1;
+  let cmap = null;
+  for (let i = 0; i < Math.min(grid.length, 15); i++) {
+    const cells = grid[i].cells;
+    const find = (re) => cells.findIndex((c) => re.test(String(c || '').trim()));
+    const nameCol = find(/^(full\s*)?name$|^customer(\s*name)?$|^client(\s*name)?$|^lead(\s*name)?$/i);
+    const phoneCol = find(/phone|mobile|whatsapp|contact\s*(no|num|number)?|tel/i);
+    if (nameCol >= 0 && phoneCol >= 0) {
+      hdrIdx = i;
+      cmap = {
+        name: nameCol,
+        phone: phoneCol,
+        email: find(/email|mail/i),
+        dest: find(/dest|package|place|trip|tour|circuit/i),
+        date: find(/date|travel/i),
+        pax: find(/pax|traveller|traveler|person|adult|guest/i),
+        budget: find(/budget|amount|price|cost/i),
+        source: find(/source|channel|from/i),
+        owner: find(/assign|owner|staff/i),
+        note: find(/note|remark|comment|msg|message|requirement/i),
+      };
+      break;
+    }
+  }
+  if (hdrIdx < 0 || !cmap) {
+    throw new HttpError(400, 'Could not find "Name" and "Phone / Mobile" columns in this file.');
+  }
+
+  const pkgs = db.prepare('SELECT id, name, dest, price FROM packages ORDER BY rowid ASC').all();
+  const matchPkg = (txt) => {
+    const q = String(txt || '').trim().toLowerCase();
+    if (!q) return pkgs[0] || { id: 'P1', name: 'Manali', price: 18500 };
+    return (
+      pkgs.find((p) => p.id.toLowerCase() === q || p.dest.toLowerCase().includes(q) || q.includes(p.dest.toLowerCase()) || p.name.toLowerCase().includes(q)) ||
+      pkgs[0] ||
+      { id: 'P1', name: 'Manali', price: 18500 }
+    );
+  };
+
+  const existingPhones = new Set(
+    db
+      .prepare("SELECT phone FROM leads WHERE status NOT IN ('Converted', 'Lost')")
+      .all()
+      .map((l) => normalizePhone(l.phone))
+      .filter((p) => p.length >= 10)
+  );
+  const seenInFile = new Set();
+  const rows = [];
+  let valid = 0;
+  let duplicates = 0;
+  let invalid = 0;
+
+  for (let i = hdrIdx + 1; i < grid.length; i++) {
+    const cur = grid[i].cells;
+    const name = String(cur[cmap.name] || '').trim();
+    const phone = String(cur[cmap.phone] || '').trim();
+    if (!name && !phone) continue;
+
+    const np = normalizePhone(phone);
+    const destTxt = cmap.dest >= 0 ? String(cur[cmap.dest] || '').trim() : '';
+    const pkg = matchPkg(destTxt);
+    const pax = cmap.pax >= 0 ? Math.max(1, Number(String(cur[cmap.pax] || '').replace(/[^\d]/g, '')) || 2) : 2;
+    const rawDate = cmap.date >= 0 ? normalizeDateCell(cur[cmap.date]) : '';
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : addDays(TODAY, 30);
+    const budget = cmap.budget >= 0 ? Math.max(0, Number(String(cur[cmap.budget] || '').replace(/[^\d]/g, '')) || 0) : pax * pkg.price;
+    const source = (cmap.source >= 0 && String(cur[cmap.source] || '').trim()) || 'Excel Import';
+    const owner = cmap.owner >= 0 ? String(cur[cmap.owner] || '').trim() : '';
+    const email = cmap.email >= 0 ? String(cur[cmap.email] || '').trim() : '';
+    const rawNote = cmap.note >= 0 ? String(cur[cmap.note] || '').trim() : '';
+    const note = [destTxt ? `Requested: ${destTxt}` : '', rawNote].filter(Boolean).join(' · ') || `Imported from ${fileName}`;
+
+    let status = 'valid';
+    if (!name || np.length < 10) {
+      status = 'invalid';
+      invalid++;
+    } else if (existingPhones.has(np)) {
+      status = 'duplicate_existing';
+      duplicates++;
+    } else if (seenInFile.has(np)) {
+      status = 'duplicate_in_file';
+      duplicates++;
+    } else {
+      seenInFile.add(np);
+      valid++;
+    }
+
+    rows.push({
+      rowNum: grid[i].rowNum,
+      name,
+      phone,
+      email,
+      pkg: pkg.id,
+      pkgName: pkg.name,
+      destRaw: destTxt || pkg.dest,
+      date,
+      pax,
+      budget: budget || pax * pkg.price,
+      source,
+      owner,
+      note,
+      status,
+    });
+  }
+
+  return {
+    fileName,
+    rows,
+    summary: { total: rows.length, valid, duplicates, invalid },
+  };
+}
+
 function getUploadDir() {
   const dir = process.env.YATRALANE_UPLOAD_DIR || (process.env.VERCEL ? '/tmp/yatralane-uploads/excel' : path.resolve(process.cwd(), 'uploads/excel'));
   fs.mkdirSync(dir, { recursive: true });
@@ -743,10 +909,11 @@ export function registerExcelRoutes(router) {
         if (!opts.length) throw new HttpError(400, 'No options found in staged Excel mapping.');
 
         const custId = b.custId || null;
-        if (custId && !db.prepare('SELECT id FROM customers WHERE id = ?').get(custId)) {
+        const custRow = custId ? db.prepare('SELECT * FROM customers WHERE id = ?').get(custId) : null;
+        if (custId && !custRow) {
           throw new HttpError(404, 'Selected customer not found');
         }
-        const leadId = b.leadId || null;
+        let leadId = b.leadId || null;
         const baseOpt = opts[0];
         const baseRows = Array.isArray(baseOpt.rows) ? baseOpt.rows : [];
         const startDate = String(b.startDate || mapping.travelDate || addDays(TODAY, 21));
@@ -754,6 +921,65 @@ export function registerExcelRoutes(router) {
         const endDate = addDays(startDate, nights);
         const destination = String(b.destination || baseRows.map((r) => r.city).filter(Boolean).slice(0, 3).join(' · ') || 'Custom Route').trim();
         const title = String(b.title || mapping.title || imp.file_name.replace(/\.xlsx?$/i, '')).trim();
+        const pkgIdResolved = b.packageId || db.prepare('SELECT id FROM packages ORDER BY rowid ASC LIMIT 1').get()?.id || 'P1';
+
+        let createdLeadObj = null;
+        const leadPhone = String(b.phone || custRow?.phone || '').trim();
+        if (b.createLead && !leadId) {
+          const np = normalizePhone(leadPhone);
+          if (np.length < 10) {
+            throw new HttpError(400, 'Enter a 10-digit customer phone number to create a Lead from this Excel.');
+          }
+          const existingLead = db
+            .prepare("SELECT * FROM leads WHERE status NOT IN ('Converted', 'Lost')")
+            .all()
+            .find((l) => normalizePhone(l.phone) === np);
+          if (existingLead) {
+            leadId = existingLead.id;
+          } else {
+            leadId = nextTableId(db, 'leads', 'id', 'L', 1);
+            const lName = String(b.leadName || custRow?.name || title).trim();
+            const lOwner = String(b.assignedTo || user?.n || 'Kiran');
+            const lNote = `Created from Excel ${imp.file_name} (${imp.id})`;
+            const lStatus = b.publishQuote ? 'Quotation Sent' : 'New';
+            const lBudget = Math.round(computeOptionPricing(baseOpt).total || 0);
+            db.prepare(
+              `INSERT INTO leads (id, name, phone, email, pkg_id, travel_date, pax, budget, source, owner, status, follow_up, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(
+              leadId,
+              lName,
+              leadPhone,
+              String(custRow?.email || ''),
+              pkgIdResolved,
+              startDate,
+              Math.max(1, Number(baseOpt.pax || 2)),
+              lBudget,
+              String(b.leadSource || 'Excel Import'),
+              lOwner,
+              lStatus,
+              TODAY,
+              TODAY
+            );
+            db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(leadId, 'Just now', lNote);
+            createdLeadObj = {
+              id: leadId,
+              name: lName,
+              phone: leadPhone,
+              email: String(custRow?.email || ''),
+              pkg: pkgIdResolved,
+              date: startDate,
+              pax: Math.max(1, Number(baseOpt.pax || 2)),
+              budget: lBudget,
+              source: String(b.leadSource || 'Excel Import'),
+              owner: lOwner,
+              status: lStatus,
+              follow: TODAY,
+              created: TODAY,
+              notes: [{ d: 'Just now', t: lNote }],
+            };
+          }
+        }
         const tripId = nextTableId(db, 'trips', 'id', 'TR-', 101);
 
         db.prepare(
@@ -897,6 +1123,8 @@ export function registerExcelRoutes(router) {
         return {
           trip: hydrateTrip(db, tripId),
           quote: quoteObj,
+          lead: createdLeadObj,
+          linkedLeadId: leadId,
           importRecord: hydrateExcelImportRow(db.prepare('SELECT * FROM excel_imports WHERE id = ?').get(imp.id)),
         };
       });
@@ -904,6 +1132,160 @@ export function registerExcelRoutes(router) {
       json(res, 201, { ok: true, ...out });
     },
     { perm: 'planner' }
+  );
+
+  router.add(
+    'POST',
+    '/api/leads/import-preview',
+    async (req, res) => {
+      const b = await readBody(req);
+      const raw = String(b.dataUrl || b.base64 || '').trim();
+      const csvText = String(b.csvText || '').trim();
+      const fileName = String(b.fileName || 'leads.xlsx').trim();
+      let buf;
+      if (raw) {
+        const cleanB64 = raw.includes(',') ? raw.split(',')[1] : raw;
+        buf = Buffer.from(cleanB64, 'base64');
+      } else if (csvText) {
+        buf = Buffer.from(csvText, 'utf8');
+      } else {
+        throw new HttpError(400, 'Please choose an .xlsx or .csv file containing leads.');
+      }
+      if (!buf.length) throw new HttpError(400, 'Uploaded file is empty.');
+
+      const db = getDb();
+      const parsed = extractLeadImportRows(db, buf, fileName);
+      json(res, 200, parsed);
+    },
+    { perm: 'leads' }
+  );
+
+  router.add(
+    'POST',
+    '/api/leads/import-confirm',
+    async (req, res, { user }) => {
+      const b = await readBody(req);
+      const inputRows = Array.isArray(b.rows) ? b.rows : [];
+      if (!inputRows.length) throw new HttpError(400, 'No lead rows to import.');
+      const generateQuotes = !!b.generateQuotes && hasPermission(user, 'quotations');
+
+      const out = withTransaction((db) => {
+        const pkgs = db.prepare('SELECT id, price, name FROM packages ORDER BY rowid ASC').all();
+        const pkgMap = new Map(pkgs.map((p) => [p.id, p]));
+        const fallbackPkg = pkgs[0] || { id: 'P1', price: 15000, name: 'Standard Tour' };
+
+        const existingPhones = new Set(
+          db
+            .prepare("SELECT phone FROM leads WHERE status NOT IN ('Converted', 'Lost')")
+            .all()
+            .map((r) => normalizePhone(r.phone))
+            .filter((p) => p.length >= 10)
+        );
+
+        const createdLeads = [];
+        const createdQuotes = [];
+        let skipped = 0;
+
+        for (const r of inputRows) {
+          const name = String(r.name || '').trim();
+          const phone = String(r.phone || '').trim();
+          const np = normalizePhone(phone);
+          if (!name || np.length < 10 || existingPhones.has(np)) {
+            skipped++;
+            continue;
+          }
+          existingPhones.add(np);
+
+          const p = pkgMap.get(String(r.pkg || '')) || fallbackPkg;
+          const pax = Math.max(1, Number(r.pax) || 2);
+          const budget = Math.max(0, Number(r.budget) || p.price * pax);
+          const date = String(r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : addDays(TODAY, 30));
+          const source = String(r.source || 'Excel Import').trim();
+          const owner = String(b.assignOwner || r.owner || user?.n || 'Kiran').trim();
+          const email = String(r.email || '').trim();
+          const note = String(r.note || `Imported from Excel (${p.name})`).trim();
+          const status = generateQuotes ? 'Quotation Sent' : 'New';
+
+          const lid = nextTableId(db, 'leads', 'id', 'L', 1);
+          db.prepare(
+            `INSERT INTO leads (id, name, phone, email, pkg_id, travel_date, pax, budget, source, owner, status, follow_up, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(lid, name, phone, email, p.id, date, pax, budget, source, owner, status, TODAY, TODAY);
+          db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(lid, 'Just now', note);
+
+          const leadObj = {
+            id: lid,
+            name,
+            phone,
+            email,
+            pkg: p.id,
+            date,
+            pax,
+            budget,
+            source,
+            owner,
+            status,
+            follow: TODAY,
+            created: TODAY,
+            notes: [{ d: 'Just now', t: note }],
+          };
+
+          if (generateQuotes) {
+            const qid = nextTableId(db, 'quotations', 'id', 'Q-', 2050);
+            const gst = 5;
+            const total = Math.round(p.price * pax * (1 + gst / 100));
+            const terms = '30% advance to confirm, balance 7 days before travel.';
+            db.prepare(
+              `INSERT INTO quotations (id, name, phone, pkg_id, pax, travel_date, add_json, disc, gst, terms, total, status, version, created_at, done, lead_id, locked)
+               VALUES (?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?, 'Draft', 1, ?, 0, ?, 0)`
+            ).run(qid, name, phone, p.id, pax, date, gst, terms, total, TODAY, lid);
+            db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(
+              lid,
+              'Just now',
+              `Draft Quotation ${qid} auto-generated from Excel`
+            );
+            leadObj.notes.push({ d: 'Just now', t: `Draft Quotation ${qid} auto-generated from Excel` });
+            createdQuotes.push({
+              id: qid,
+              name,
+              phone,
+              pkg: p.id,
+              pax,
+              date,
+              add: {},
+              disc: 0,
+              gst,
+              terms,
+              total,
+              status: 'Draft',
+              v: 1,
+              d: TODAY,
+              done: false,
+              lead: lid,
+              locked: false,
+              sheet: { mode: 'package', selectedOpt: 0, options: [] },
+            });
+          }
+
+          createdLeads.push(leadObj);
+        }
+
+        if (createdLeads.length) {
+          logAudit(
+            db,
+            user?.n || 'Staff',
+            `Imported ${createdLeads.length} leads from Excel`,
+            generateQuotes ? `With ${createdQuotes.length} draft quotes` : `${skipped} skipped`
+          );
+          logActivity(db, `Imported ${createdLeads.length} leads from Excel`, 'upload');
+        }
+
+        return { createdLeads, createdQuotes, skipped };
+      });
+
+      json(res, 201, out);
+    },
+    { perm: 'leads' }
   );
 
   router.add(

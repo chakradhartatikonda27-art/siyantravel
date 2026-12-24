@@ -87,7 +87,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v13/);
+    assert.match(sw.text, /yatralane-shell-v14/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -1230,5 +1230,93 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal(trk.data.customer.name, 'Neha Kapoor');
     assert.equal(trk.data.booking.pays[0].a, 15000);
     assert.equal(trk.data.booking.allocs[0].room, 'Villa-12');
+
+    // 4. Bulk Excel (.csv / .xlsx) Lead + Draft Quotation Import with 10-digit phone deduplication
+    const csvSample = [
+      'Name,Phone,Destination,Travel Date,Pax,Budget,Source,Notes',
+      'Siddharth Rao,98480 66111,Manali,2027-03-10,4,74000,WhatsApp,Family trip',
+      'Siddharth Dup,+91 9848066111,Goa,2027-03-12,2,40000,Instagram,Duplicate in file',
+      'Harika Existing,98480 12001,Malaysia,2027-03-15,2,90000,Website,Duplicate active L1',
+      'Bad Row,12345,Kerala,2027-03-20,2,50000,Walk-in,Invalid short phone',
+    ].join('\n');
+    const prevCsv = await req('POST', '/api/leads/import-preview', {
+      fileName: 'leads.csv',
+      base64: Buffer.from(csvSample, 'utf8').toString('base64'),
+    }, execTok);
+    assert.equal(prevCsv.status, 200);
+    assert.equal(prevCsv.data.summary.valid, 1);
+    assert.equal(prevCsv.data.summary.duplicates, 2);
+    assert.equal(prevCsv.data.summary.invalid, 1);
+
+    const confCsv = await req('POST', '/api/leads/import-confirm', {
+      rows: prevCsv.data.rows.filter((r) => r.status === 'valid'),
+      generateQuotes: true,
+      assignOwner: 'Meghana',
+    }, execTok);
+    assert.equal(confCsv.status, 201);
+    assert.equal(confCsv.data.createdLeads.length, 1);
+    assert.equal(confCsv.data.createdQuotes.length, 1);
+    assert.equal(confCsv.data.createdQuotes[0].lead, confCsv.data.createdLeads[0].id);
+
+    // 5. Costing .xlsx Import -> Also creates Lead + Trip Plan + Draft Quotation
+    const makeZip = (files) => {
+      const locals = [];
+      const centrals = [];
+      let offset = 0;
+      for (const [name, content] of files) {
+        const data = Buffer.from(content, 'utf8');
+        const nameBuf = Buffer.from(name, 'utf8');
+        const crc = zlib.crc32(data) >>> 0;
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(data.length, 18);
+        lh.writeUInt32LE(data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        locals.push(lh, nameBuf, data);
+        const cd = Buffer.alloc(46);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt32LE(crc, 16);
+        cd.writeUInt32LE(data.length, 20);
+        cd.writeUInt32LE(data.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        centrals.push(cd, nameBuf);
+        offset += 30 + nameBuf.length + data.length;
+      }
+      const cdBuf = Buffer.concat(centrals);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cdBuf, eocd]);
+    };
+    const costXlsx = makeZip([
+      ['xl/workbook.xml', '<workbook><sheets><sheet name="3 star"/></sheets></workbook>'],
+      ['xl/worksheets/sheet1.xml', `<worksheet><sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>Lead+Quote Excel · Priya Nair 2 Adults</t></is></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><t>Day</t></is></c><c r="B2" t="inlineStr"><is><t>Date</t></is></c><c r="C2" t="inlineStr"><is><t>Programme</t></is></c><c r="D2" t="inlineStr"><is><t>Overnight</t></is></c><c r="E2" t="inlineStr"><is><t>Hotel</t></is></c><c r="F2" t="inlineStr"><is><t>Room Type</t></is></c><c r="G2" t="inlineStr"><is><t>Tariff</t></is></c><c r="H2" t="inlineStr"><is><t>Transport</t></is></c><c r="I2" t="inlineStr"><is><t>Vehicle</t></is></c><c r="J2" t="inlineStr"><is><t>Meal Plan</t></is></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>Day 1</t></is></c><c r="B3" t="inlineStr"><is><t>2027-08-10</t></is></c><c r="C3" t="inlineStr"><is><t>Kochi to Munnar</t></is></c><c r="D3" t="inlineStr"><is><t>Munnar</t></is></c><c r="E3" t="inlineStr"><is><t>Tea Valley Resort</t></is></c><c r="F3" t="inlineStr"><is><t>Deluxe</t></is></c><c r="G3"><v>12000</v></c><c r="H3"><v>8000</v></c><c r="I3" t="inlineStr"><is><t>Etios</t></is></c><c r="J3" t="inlineStr"><is><t>CP</t></is></c></row>
+      </sheetData></worksheet>`],
+    ]);
+    const stgLd = await req('POST', '/api/excel-imports/preview', {
+      fileName: 'priya-kerala.xlsx',
+      base64: costXlsx.toString('base64'),
+    }, execTok);
+    assert.equal(stgLd.status, 200);
+    const confLd = await req('POST', `/api/excel-imports/${stgLd.data.importRecord.id}/confirm`, {
+      createLead: true,
+      phone: '98480 66222',
+      publishQuote: true,
+    }, execTok);
+    assert.equal(confLd.status, 201);
+    assert.ok(confLd.data.lead?.id);
+    assert.equal(confLd.data.trip.lead_id, confLd.data.lead.id);
+    assert.equal(confLd.data.quote.lead, confLd.data.lead.id);
   });
 });
