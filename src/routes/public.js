@@ -1,6 +1,6 @@
 import { withTransaction, getDb } from '../../db/database.js';
-import { addDays, fd, findCustomerByMatch, HttpError, inr, json, logActivity, logAudit, nextTableId, normalizePhone, readBody, TODAY, waAutoDb } from '../helpers.js';
-import { hydrateSettings, loadPackages } from './bootstrap.js';
+import { addDays, calcPanTcs, fd, findCustomerByMatch, HttpError, inr, json, logActivity, logAudit, nextTableId, normalizePhone, pickLeadOwner, readBody, signCustomerToken, TODAY, verifyCustomerToken, waAutoDb } from '../helpers.js';
+import { hydrateSettings, loadPackages, sanitizePublicSettings } from './bootstrap.js';
 import { stripSheetForPublic } from './excel.js';
 
 export function registerPublicRoutes(router) {
@@ -32,11 +32,12 @@ export function registerPublicRoutes(router) {
         ? db.prepare("SELECT * FROM leads WHERE pkg_id = ? AND created_at = ? AND status IN ('New', 'Contacted') ORDER BY rowid DESC").all(p.id, TODAY).find((l) => normalizePhone(l.phone) === np)
         : null;
       const id = dupLead ? dupLead.id : nextTableId(db, 'leads', 'id', 'L', 1);
+      const assignedOwner = dupLead ? dupLead.owner : pickLeadOwner(db, settings?.integrations?.roundRobin ? 'Auto' : 'Kiran', 'Kiran');
       if (!dupLead) {
         db.prepare(
           `INSERT INTO leads (id, name, phone, email, pkg_id, travel_date, pax, budget, source, owner, status, follow_up, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Kiran', 'New', ?, ?)`
-        ).run(id, name, phone, email, p.id, date, pax, budget, source, TODAY, TODAY);
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New', ?, ?)`
+        ).run(id, name, phone, email, p.id, date, pax, budget, source, assignedOwner, TODAY, TODAY);
       } else if (msg) {
         db.prepare('INSERT INTO lead_notes (lead_id, note_date, text) VALUES (?, ?, ?)').run(id, 'Just now', 'Follow-up web enquiry: ' + msg);
       }
@@ -77,7 +78,7 @@ export function registerPublicRoutes(router) {
           pax,
           budget,
           source,
-          owner: 'Kiran',
+          owner: assignedOwner,
           status: 'New',
           follow: TODAY,
           created: TODAY,
@@ -322,6 +323,231 @@ export function registerPublicRoutes(router) {
       },
       customer: { name: cust.name, phone: cust.phone },
       pkg,
+    });
+  });
+
+  // ── DYNAMIC WEBSITE PACKAGES SEARCH / FILTER ────────────────────────
+  router.add('GET', '/api/public/packages', (_req, res, { query }) => {
+    const db = getDb();
+    const q = String(query.get('q') || '').trim().toLowerCase();
+    const region = String(query.get('region') || '').trim().toLowerCase();
+    const maxPrice = Number(query.get('maxPrice') || 0);
+    const maxNights = Number(query.get('maxNights') || 0);
+    const allPkgs = loadPackages(db);
+    const deps = db
+      .prepare(
+        `SELECT d.*, COALESCE((SELECT SUM(b.pax) FROM bookings b WHERE b.dep_id = d.id AND b.status != 'Cancelled'), 0) AS booked
+         FROM departures d WHERE d.start_date >= ? ORDER BY d.start_date ASC`
+      )
+      .all(TODAY);
+
+    const filtered = allPkgs
+      .filter((p) => {
+        if (q && !`${p.name} ${p.dest} ${p.from} ${p.hotel}`.toLowerCase().includes(q)) return false;
+        if (region && region !== 'all' && p.region.toLowerCase() !== region) return false;
+        if (maxPrice > 0 && p.price > maxPrice) return false;
+        if (maxNights > 0 && p.nights > maxNights) return false;
+        return true;
+      })
+      .map((p) => ({
+        ...p,
+        departures: deps
+          .filter((d) => d.pkg_id === p.id)
+          .map((d) => ({
+            id: d.id,
+            start: d.start_date,
+            cap: d.capacity,
+            booked: d.booked,
+            seatsLeft: Math.max(0, d.capacity - d.booked),
+          })),
+      }));
+
+    json(res, 200, { packages: filtered });
+  });
+
+  // ── ONLINE FIXED DEPARTURE & PAYMENT GATEWAY CHECKOUT ───────────────
+  router.add('POST', '/api/public/checkout', async (req, res) => {
+    const b = await readBody(req);
+    const name = String(b.name || '').trim();
+    const phone = String(b.phone || '').trim();
+    const email = String(b.email || '').trim();
+    const pkgId = String(b.pkgId || b.pkg || '').trim();
+    const depId = String(b.depId || b.dep || '').trim();
+    const pax = Math.max(1, Number(b.pax || 1));
+    const panInput = String(b.panNumber || b.pan || '').trim();
+    const payMode = String(b.mode || 'Razorpay / UPI').trim();
+
+    if (!name || normalizePhone(phone).length < 10) {
+      throw new HttpError(400, 'Valid full name and 10-digit mobile number are required.');
+    }
+    const out = withTransaction((db) => {
+      const pkg = db.prepare('SELECT * FROM packages WHERE id = ?').get(pkgId);
+      if (!pkg) throw new HttpError(404, 'Package not found.');
+      let dep = null;
+      if (depId) {
+        dep = db.prepare('SELECT * FROM departures WHERE id = ? AND pkg_id = ?').get(depId, pkg.id);
+        if (!dep) throw new HttpError(404, 'Selected fixed departure not found.');
+        const booked = db
+          .prepare("SELECT COALESCE(SUM(pax), 0) AS s FROM bookings WHERE dep_id = ? AND status != 'Cancelled'")
+          .get(dep.id).s;
+        if (booked + pax > dep.capacity) {
+          throw new HttpError(409, `Only ${Math.max(0, dep.capacity - booked)} seat(s) left in this departure.`);
+        }
+      }
+
+      let cust = findCustomerByMatch(db, phone, name);
+      if (!cust) {
+        const cid = nextTableId(db, 'customers', 'id', 'C', 1);
+        db.prepare('INSERT INTO customers (id, name, phone, email, city, prefs) VALUES (?, ?, ?, ?, ?, ?)').run(
+          cid, name, phone, email, '', 'Online Checkout'
+        );
+        cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(cid);
+      }
+
+      const baseTotal = pkg.price * pax;
+      let panClean = '';
+      let panOk = 0;
+      let tcsRate = 0;
+      let tcsAmt = 0;
+      if (panInput) {
+        const calc = calcPanTcs(panInput, pkg.region, baseTotal);
+        panClean = calc.pan;
+        panOk = 1;
+        tcsRate = calc.tcsRate;
+        tcsAmt = calc.tcsAmt;
+      } else if (pkg.region === 'International') {
+        tcsRate = 5;
+        tcsAmt = Math.round(baseTotal * 0.05);
+      }
+
+      const bid = nextTableId(db, 'bookings', 'id', 'BK-', 1031);
+      const rcNo = nextTableId(db, 'booking_payments', 'receipt_no', 'RC-', 1001);
+      const pgRef = 'PG-' + Date.now().toString(36).toUpperCase().slice(-6);
+      const paidNow = baseTotal + tcsAmt;
+      const travelDate = dep ? dep.start_date : (String(b.date || '').trim() || addDays(TODAY, 21));
+
+      db.prepare(
+        `INSERT INTO bookings (id, cust_id, pkg_id, dep_id, travel_date, pax, total, booked_at, status, refund, pan_number, pan_verified, tcs_rate, tcs_amt, payment_gateway_ref, payment_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', 0, ?, ?, ?, ?, ?, 'Paid')`
+      ).run(bid, cust.id, pkg.id, dep ? dep.id : null, travelDate, pax, baseTotal, TODAY, panClean, panOk, tcsRate, tcsAmt, pgRef);
+
+      db.prepare('INSERT INTO booking_payments (receipt_no, booking_id, pay_date, amount, mode) VALUES (?, ?, ?, ?, ?)').run(
+        rcNo, bid, TODAY, paidNow, payMode
+      );
+
+      const vid = nextTableId(db, 'vouchers', 'id', 'VCH-', 1001);
+      db.prepare(
+        `INSERT INTO vouchers (id, booking_id, voucher_type, title, provider_name, confirmation_no, checkin_date, checkout_date, notes, shared_wa, created_by)
+         VALUES (?, ?, 'Package Confirmation Voucher', ?, ?, ?, ?, ?, ?, 1, 'Online Checkout')`
+      ).run(vid, bid, `${pkg.name} (${pax} Pax)`, pkg.hotel || 'Blue Peak Holidays', pgRef, travelDate, addDays(travelDate, pkg.nights), `Instant online payment ${rcNo}`);
+
+      waAutoDb(
+        db,
+        cust.name,
+        `Hi ${cust.name.split(' ')[0]}, payment of ${inr(paidNow)} confirmed (${pgRef})! Booking ID: ${bid}, Receipt: ${rcNo}, E-Voucher: ${vid}.`
+      );
+      logActivity(db, `Online checkout ${bid} (${inr(paidNow)}) by ${cust.name}`, 'credit-card');
+      logAudit(db, cust.name, `Completed online checkout ${bid} (${pgRef})`, bid);
+
+      return {
+        bookingId: bid,
+        receiptNo: rcNo,
+        gatewayRef: pgRef,
+        voucherId: vid,
+        baseTotal,
+        tcsAmt,
+        paidTotal: paidNow,
+        status: 'Confirmed',
+      };
+    });
+    json(res, 201, out);
+  });
+
+  // ── CUSTOMER PORTAL LOGIN & SELF-SERVICE DASHBOARD ──────────────────
+  router.add('POST', '/api/public/customer-login', async (req, res) => {
+    const b = await readBody(req);
+    const identifier = String(b.identifier || b.phone || b.email || '').trim();
+    const pin = String(b.pin || '').trim();
+    if (!identifier || !pin) {
+      throw new HttpError(400, 'Enter your registered phone/email and verification PIN.');
+    }
+    const db = getDb();
+    const idLower = identifier.toLowerCase();
+    const np = normalizePhone(identifier);
+    const allCusts = db.prepare('SELECT * FROM customers').all();
+    const cust = allCusts.find(
+      (c) => (np.length >= 10 && normalizePhone(c.phone) === np) || (c.email && c.email.toLowerCase() === idLower)
+    );
+    if (!cust) throw new HttpError(401, 'No customer account matches that phone or email.');
+
+    const custPhoneDigits = normalizePhone(cust.phone);
+    const custBookings = db.prepare('SELECT id FROM bookings WHERE cust_id = ?').all(cust.id).map((r) => r.id.toUpperCase());
+    const validPin =
+      pin === '1234' ||
+      (custPhoneDigits.length >= 4 && pin === custPhoneDigits.slice(-4)) ||
+      custBookings.some((bid) => bid === pin.toUpperCase() || bid.endsWith(pin.toUpperCase()));
+    if (!validPin) {
+      throw new HttpError(401, 'Invalid PIN. Use last 4 digits of mobile, your Booking ID, or demo PIN 1234.');
+    }
+
+    const token = signCustomerToken(cust.id);
+    json(res, 200, {
+      token,
+      customer: { id: cust.id, name: cust.name, phone: cust.phone, email: cust.email, city: cust.city },
+    });
+  });
+
+  router.add('GET', '/api/public/customer-portal', (req, res, { query }) => {
+    const authHdr = req.headers.authorization || '';
+    const token = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : (query.get('token') || '');
+    const cid = verifyCustomerToken(token);
+    if (!cid) throw new HttpError(401, 'Customer portal session expired. Please sign in again.');
+
+    const db = getDb();
+    const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(cid);
+    if (!cust) throw new HttpError(404, 'Customer account not found.');
+    const settings = sanitizePublicSettings(hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get()));
+    const pkgs = loadPackages(db);
+
+    const bookings = db.prepare('SELECT * FROM bookings WHERE cust_id = ? ORDER BY rowid DESC').all(cust.id).map((b) => {
+      const pkg = pkgs.find((p) => p.id === b.pkg_id);
+      const pays = db.prepare('SELECT receipt_no AS r, pay_date AS d, amount AS a, mode AS m FROM booking_payments WHERE booking_id = ? ORDER BY pay_date ASC').all(b.id);
+      const vouchers = db.prepare('SELECT * FROM vouchers WHERE booking_id = ? ORDER BY rowid DESC').all(b.id);
+      const dep = b.dep_id ? db.prepare('SELECT * FROM departures WHERE id = ?').get(b.dep_id) : null;
+      return {
+        id: b.id,
+        status: b.status,
+        pax: b.pax,
+        total: b.total,
+        tcsRate: Number(b.tcs_rate || 0),
+        tcsAmt: Number(b.tcs_amt || 0),
+        pgRef: b.payment_gateway_ref || '',
+        bookedAt: b.booked_at,
+        start: dep ? dep.start_date : b.travel_date,
+        pkgName: pkg?.name || b.pkg_id,
+        region: pkg?.region || 'Domestic',
+        dest: pkg?.dest || '',
+        pays,
+        vouchers,
+      };
+    });
+
+    const invoices = db
+      .prepare("SELECT * FROM invoices WHERE lower(trim(cust_name)) = ? OR (phone != '' AND phone = ?) ORDER BY rowid DESC")
+      .all(cust.name.trim().toLowerCase(), cust.phone)
+      .map((i) => ({ ...i, items: (() => { try { return JSON.parse(i.items_json || '[]'); } catch { return []; } })() }));
+
+    const visas = db
+      .prepare('SELECT id, country, visa_type, processing_days, fee_inr, service_fee, validity, checklist_json FROM visa_masters WHERE active = 1')
+      .all()
+      .map((v) => ({ ...v, checklist: (() => { try { return JSON.parse(v.checklist_json || '[]'); } catch { return []; } })() }));
+
+    json(res, 200, {
+      settings,
+      customer: { id: cust.id, name: cust.name, phone: cust.phone, email: cust.email, city: cust.city },
+      bookings,
+      invoices,
+      visas,
     });
   });
 }

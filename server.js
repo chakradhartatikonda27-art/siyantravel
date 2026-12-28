@@ -25,6 +25,7 @@ import { registerAiRoutes } from './src/routes/ai.js';
 import { registerRateCardRoutes } from './src/routes/rates.js';
 import { registerExcelRoutes } from './src/routes/excel.js';
 import { registerPlannerRoutes } from './src/routes/planner.js';
+import { registerEnterpriseRoutes } from './src/routes/enterprise.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -100,6 +101,7 @@ export function createRequestHandler({ seed = true } = {}) {
   registerRateCardRoutes(router);
   registerExcelRoutes(router);
   registerPlannerRoutes(router);
+  registerEnterpriseRoutes(router);
 
   return async (req, res) => {
     try {

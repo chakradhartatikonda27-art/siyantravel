@@ -1,5 +1,5 @@
 import { getDb } from '../../db/database.js';
-import { json } from '../helpers.js';
+import { json, parseIntegrations, parseWebsiteCms } from '../helpers.js';
 import { loadAllTrips } from './planner.js';
 
 export function loadPackages(db) {
@@ -76,6 +76,21 @@ export function hydrateSettings(row) {
     ...row,
     social: { ...DEFAULT_SOCIAL, ...social },
     season: { ...DEFAULT_SEASON, ...season },
+    integrations: parseIntegrations(row.integrations_json),
+    websiteCms: parseWebsiteCms(row.website_cms_json),
+  };
+}
+
+export function sanitizePublicSettings(settings) {
+  if (!settings) return settings;
+  const integ = settings.integrations || {};
+  return {
+    ...settings,
+    integrations: {
+      payment: { gateway: integ.payment?.gateway || 'Razorpay', enabled: !!integ.payment?.enabled, mode: integ.payment?.mode || 'test' },
+      fx: integ.fx || {},
+      roundRobin: !!integ.roundRobin,
+    },
   };
 }
 
@@ -172,6 +187,12 @@ export function loadFullState(db) {
     booked: b.booked_at,
     status: b.status,
     refund: b.refund,
+    pan: b.pan_number || '',
+    panOk: !!b.pan_verified,
+    tcsRate: Number(b.tcs_rate || 0),
+    tcsAmt: Number(b.tcs_amt || 0),
+    pgRef: b.payment_gateway_ref || '',
+    pgStatus: b.payment_status || '',
     pays: paysByBk.get(b.id) || [],
     allocs: allocs
       .filter((a) => a.booking_id === b.id)
@@ -297,6 +318,28 @@ export function loadFullState(db) {
       createdAt: r.created_at,
     }));
 
+  const TODOS = db.prepare("SELECT * FROM todos ORDER BY CASE WHEN status = 'Done' THEN 1 ELSE 0 END, due_date ASC, rowid DESC").all();
+  const VISAS = db
+    .prepare('SELECT * FROM visa_masters ORDER BY country ASC')
+    .all()
+    .map((v) => ({
+      ...v,
+      active: !!v.active,
+      checklist: (() => { try { return JSON.parse(v.checklist_json || '[]'); } catch { return []; } })(),
+    }));
+  const CONTRACTING = db
+    .prepare('SELECT * FROM inventory_masters ORDER BY kind ASC, city ASC, name ASC')
+    .all()
+    .map((m) => ({ ...m, active: !!m.active }));
+  const VOUCHERS = db
+    .prepare('SELECT * FROM vouchers ORDER BY rowid DESC')
+    .all()
+    .map((v) => ({ ...v, sharedWa: !!v.shared_wa }));
+  const B2B_AGENTS = db
+    .prepare('SELECT * FROM b2b_agents ORDER BY agency_name ASC')
+    .all()
+    .map((a) => ({ ...a, active: !!a.active }));
+
   return {
     settings,
     branches,
@@ -313,18 +356,30 @@ export function loadFullState(db) {
       status: u.status,
     })),
     P, L, C, D, B, V, E, Q, ACT, CONV, TPL, AUTO, SVC, INV, APPT, CH, POOL, MT, CAMP, OPT, CPN, AUDIT, RATES, TRIPS, EXCEL_IMPORTS,
+    TODOS, VISAS, CONTRACTING, VOUCHERS, B2B_AGENTS,
   };
 }
 
 export function registerBootstrapRoutes(router) {
   router.add('GET', '/api/public/bootstrap', (_req, res) => {
     const db = getDb();
-    const settings = hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get());
+    const settings = sanitizePublicSettings(hydrateSettings(db.prepare('SELECT * FROM workspace_settings WHERE id = 1').get()));
     const P = loadPackages(db);
     const D = db
-      .prepare('SELECT id, pkg_id AS pkg, start_date AS start, capacity AS cap, coordinator AS coord, waitlist AS wait FROM departures')
+      .prepare(
+        `SELECT d.id, d.pkg_id AS pkg, d.start_date AS start, d.capacity AS cap, d.coordinator AS coord, d.waitlist AS wait,
+         COALESCE((SELECT SUM(b.pax) FROM bookings b WHERE b.dep_id = d.id AND b.status != 'Cancelled'), 0) AS booked
+         FROM departures d`
+      )
       .all();
-    json(res, 200, { settings, P, D });
+    const VISAS = db
+      .prepare('SELECT id, country, visa_type, processing_days, fee_inr, service_fee, validity, checklist_json, notes FROM visa_masters WHERE active = 1 ORDER BY country ASC')
+      .all()
+      .map((v) => ({
+        ...v,
+        checklist: (() => { try { return JSON.parse(v.checklist_json || '[]'); } catch { return []; } })(),
+      }));
+    json(res, 200, { settings, P, D, VISAS });
   });
 
   router.add('GET', '/api/bootstrap', (_req, res) => {

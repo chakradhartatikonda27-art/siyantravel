@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS workspace_settings (
   plan_seats INTEGER NOT NULL DEFAULT 10,
   social_json TEXT NOT NULL DEFAULT '{}',
   season_json TEXT NOT NULL DEFAULT '{}',
+  integrations_json TEXT NOT NULL DEFAULT '{}',
+  website_cms_json TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -176,6 +178,12 @@ CREATE TABLE IF NOT EXISTS bookings (
   booked_at TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'Confirmed',
   refund INTEGER NOT NULL DEFAULT 0,
+  pan_number TEXT NOT NULL DEFAULT '',
+  pan_verified INTEGER NOT NULL DEFAULT 0,
+  tcs_rate REAL NOT NULL DEFAULT 0,
+  tcs_amt INTEGER NOT NULL DEFAULT 0,
+  payment_gateway_ref TEXT NOT NULL DEFAULT '',
+  payment_status TEXT NOT NULL DEFAULT '',
   FOREIGN KEY (cust_id) REFERENCES customers(id),
   FOREIGN KEY (pkg_id) REFERENCES packages(id),
   FOREIGN KEY (dep_id) REFERENCES departures(id)
@@ -572,3 +580,87 @@ CREATE INDEX IF NOT EXISTS idx_bookings_cust ON bookings(cust_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_dep ON bookings(dep_id);
 CREATE INDEX IF NOT EXISTS idx_package_days_pkg ON package_days(package_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conv_id);
+
+CREATE TABLE IF NOT EXISTS todos (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  due_date TEXT NOT NULL DEFAULT '',
+  priority TEXT NOT NULL DEFAULT 'Normal',
+  status TEXT NOT NULL DEFAULT 'Open',
+  entity_type TEXT NOT NULL DEFAULT '',
+  entity_id TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS visa_masters (
+  id TEXT PRIMARY KEY,
+  country TEXT NOT NULL,
+  visa_type TEXT NOT NULL DEFAULT 'Tourist E-Visa',
+  processing_days INTEGER NOT NULL DEFAULT 5,
+  fee_inr INTEGER NOT NULL DEFAULT 3500,
+  service_fee INTEGER NOT NULL DEFAULT 1000,
+  validity TEXT NOT NULL DEFAULT '30 Days',
+  checklist_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS inventory_masters (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  city TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT 'India',
+  currency TEXT NOT NULL DEFAULT 'INR',
+  weekday_rate REAL NOT NULL DEFAULT 0,
+  weekend_rate REAL NOT NULL DEFAULT 0,
+  peak_rate REAL NOT NULL DEFAULT 0,
+  meal_plan TEXT NOT NULL DEFAULT 'CP',
+  allotment_total INTEGER NOT NULL DEFAULT 0,
+  allotment_used INTEGER NOT NULL DEFAULT 0,
+  min_nights INTEGER NOT NULL DEFAULT 1,
+  promo_type TEXT NOT NULL DEFAULT '',
+  promo_val REAL NOT NULL DEFAULT 0,
+  promo_note TEXT NOT NULL DEFAULT '',
+  vendor_id TEXT NOT NULL DEFAULT '',
+  split_pair_id TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS vouchers (
+  id TEXT PRIMARY KEY,
+  booking_id TEXT NOT NULL,
+  voucher_type TEXT NOT NULL DEFAULT 'Hotel & Tour Voucher',
+  title TEXT NOT NULL,
+  provider_name TEXT NOT NULL DEFAULT '',
+  confirmation_no TEXT NOT NULL DEFAULT '',
+  checkin_date TEXT NOT NULL DEFAULT '',
+  checkout_date TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  shared_wa INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS b2b_agents (
+  id TEXT PRIMARY KEY,
+  agency_name TEXT NOT NULL,
+  contact_name TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '',
+  gst_no TEXT NOT NULL DEFAULT '',
+  markup_pct REAL NOT NULL DEFAULT 8,
+  credit_limit INTEGER NOT NULL DEFAULT 100000,
+  balance_due INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_todos_owner ON todos(owner, status);
+CREATE INDEX IF NOT EXISTS idx_vouchers_bk ON vouchers(booking_id);
+CREATE INDEX IF NOT EXISTS idx_inv_kind ON inventory_masters(kind, city);
+CREATE INDEX IF NOT EXISTS idx_visa_country ON visa_masters(country);

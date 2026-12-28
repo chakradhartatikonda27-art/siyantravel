@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/database.js';
-import { addDays, fd, HttpError, json, logActivity, logAudit, nextTableId, normalizePhone, readBody, TODAY } from '../helpers.js';
+import { addDays, fd, HttpError, json, logActivity, logAudit, nextTableId, normalizePhone, pickLeadOwner, readBody, TODAY } from '../helpers.js';
 
 export function registerLeadRoutes(router) {
   router.add(
@@ -30,7 +30,7 @@ export function registerLeadRoutes(router) {
         const budget = Number(b.budget) || pax * p.price;
         const date = String(b.date || addDays(TODAY, 30));
         const source = String(b.source || 'WhatsApp');
-        const owner = String(b.owner || 'Sravani');
+        const owner = pickLeadOwner(db, b.owner || '', 'Sravani');
         const note = String(b.note || '').trim() || 'Enquiry received from ' + source;
         const id = nextTableId(db, 'leads', 'id', 'L', 1);
 

@@ -17,6 +17,7 @@ export function seedDatabase({ force = false } = {}) {
   withTransaction((tx) => {
     if (force) {
       const tables = [
+        'b2b_agents', 'vouchers', 'inventory_masters', 'visa_masters', 'todos',
         'excel_import_rows', 'excel_imports', 'trip_comments', 'quotation_snapshots',
         'trip_cost_items', 'quotation_options', 'trip_activities', 'trip_days', 'trips',
         'audit_logs', 'booking_allocations', 'departure_waitlist',
@@ -610,6 +611,65 @@ export function seedDatabase({ force = false } = {}) {
     ciIns.run('OPT-1002', d1, 'hotel', 'RC4', 'The Ocean Pearl', 'Udupi', 'Deluxe Room', 'CP', 'nightly', 2, 1, 11500, 23000);
     ciIns.run('OPT-1002', d2, 'hotel', 'RC1', 'Hotel Om International', 'Gokarna', 'Sea View', 'MAP', 'nightly', 2, 1, 6350, 12700);
     ciIns.run('OPT-1002', d1, 'transport', 'RC9', 'Innova Crysta (3 Days)', 'Karnataka', '6+1 AC', 'EP', 'lump_sum', 1, 1, 10000, 10000);
+
+    // 18. Enterprise helloGTX extensions: Todos, Visa Masters, Multi-Currency Contracting Inventory, Vouchers, B2B Sub-Agents, Overseas PAN/TCS
+    tx.prepare(
+      "UPDATE bookings SET pan_number = 'ABCPR1234K', pan_verified = 1, tcs_rate = 5, tcs_amt = 9000, payment_gateway_ref = 'PG-SEED-1042', payment_status = 'Partial' WHERE id = 'BK-1042'"
+    ).run();
+
+    const todoIns = tx.prepare(
+      'INSERT INTO todos (id, title, owner, due_date, priority, status, entity_type, entity_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    [
+      ['TD1', 'Send Maldives split-stay revised quote to Harika', 'Kiran', '2026-12-04', 'High', 'Open', 'lead', 'L1', 'Check USD conversion rate before sending'],
+      ['TD2', 'Collect PAN & Thailand Visa photos from Raghav', 'Meghana', '2026-12-05', 'High', 'Open', 'booking', 'BK-1042', 'TCS 5% verified'],
+      ['TD3', 'Confirm Gulmarg houseboat room allotment with V3', 'Arjun', '2026-12-04', 'Normal', 'In Progress', 'departure', 'D1', '6 travellers confirmed'],
+      ['TD4', 'Reconcile Balance due for Manali Dec batch', 'Lavanya', '2026-12-06', 'Normal', 'Open', 'booking', 'BK-1041', 'Send UPI payment link'],
+    ].forEach((r) => todoIns.run(...r));
+
+    const visaIns = tx.prepare(
+      'INSERT INTO visa_masters (id, country, visa_type, processing_days, fee_inr, service_fee, validity, checklist_json, notes, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)'
+    );
+    [
+      ['VM1', 'Thailand', 'Tourist Visa-Free / TDAC', 2, 0, 1200, '60 Days', JSON.stringify(['Passport (6+ months validity)', 'Return flight ticket', 'Hotel voucher', '20,000 THB proof of funds']), 'Free entry for Indian passport holders with Digital Arrival Card'],
+      ['VM2', 'Malaysia', 'MDAC & Tourist Entry', 2, 0, 1000, '30 Days', JSON.stringify(['Passport (6+ months validity)', 'Malaysia Digital Arrival Card (MDAC)', 'Return flight & hotel voucher']), 'Submit MDAC 3 days prior to arrival'],
+      ['VM3', 'UAE (Dubai)', '30-Day Single Entry E-Visa', 4, 6800, 1000, '30 Days', JSON.stringify(['Passport front/back scan', 'White background photo', 'PAN card copy', 'Confirmed return flight']), 'Includes COVID/travel medical cover requirement'],
+      ['VM4', 'Maldives', 'On-Arrival Free Tourist Visa', 1, 0, 800, '30 Days', JSON.stringify(['Passport (6+ months validity)', 'IMUGA Traveller Declaration', 'Confirmed resort voucher']), 'Complete IMUGA within 96 hours before arrival'],
+      ['VM5', 'Schengen (Europe)', 'Short Stay Tourist Sticker Visa', 15, 8900, 3500, '90 Days', JSON.stringify(['Original Passport + old passports', '6-month stamped bank statement', '3-year ITR', 'NOC / Employment letter', 'EUR 30,000 Travel Insurance', 'Hotel & Flight itinerary']), 'VFS biometric appointment mandatory'],
+    ].forEach((r) => visaIns.run(...r));
+
+    const invIns = tx.prepare(
+      `INSERT INTO inventory_masters (id, kind, name, city, country, currency, weekday_rate, weekend_rate, peak_rate, meal_plan, allotment_total, allotment_used, min_nights, promo_type, promo_val, promo_note, vendor_id, split_pair_id, notes, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+    );
+    [
+      ['IM1', 'hotel', 'Centara Mirage Lagoon · Beach Villa', 'Male Atoll', 'Maldives', 'USD', 290, 340, 420, 'AI', 12, 4, 2, 'early_bird', 10, '10% off 30+ days prior', 'V7', 'IM2', 'Split-stay Ocean Beach Villa contract'],
+      ['IM2', 'hotel', 'Centara Mirage Lagoon · Water Villa', 'Male Atoll', 'Maldives', 'USD', 460, 520, 620, 'AI', 8, 3, 2, 'early_bird', 12, '12% off on 2N Water Villa split', 'V7', 'IM1', 'Pair with Beach Villa for 4N Split Stay'],
+      ['IM3', 'hotel', 'Patong Bay Resort & Spa', 'Phuket', 'Thailand', 'THB', 3400, 3900, 4800, 'CP', 20, 9, 2, 'bulk', 8, '8% off 3+ rooms', 'V7', '', 'Contracted block for Jan-Mar departures'],
+      ['IM4', 'hotel', 'Khyber Himalayan Resort Block', 'Gulmarg', 'India', 'INR', 14500, 17000, 21000, 'MAP', 10, 6, 2, 'last_minute', 5, '5% off within 7 days', 'V3', '', 'Winter snow allotment'],
+      ['IM5', 'hotel', 'Taj Malabar Resort Contract', 'Kochi', 'India', 'INR', 11200, 13400, 16500, 'CP', 15, 5, 1, 'early_bird', 10, 'Early bird contract rate', 'V5', '', 'Domestic luxury inventory'],
+      ['IM6', 'sightseeing', 'Phi Phi Island Speedboat Tour (SIC)', 'Phuket', 'Thailand', 'THB', 1450, 1650, 1850, 'Lunch', 0, 0, 1, '', 0, '', 'V7', '', 'Includes National Park fee & Lunch'],
+      ['IM7', 'sightseeing', 'Gondola Phase 1 & 2 Cable Car Pass', 'Gulmarg', 'India', 'INR', 1850, 1850, 2100, 'EP', 0, 0, 1, '', 0, '', 'V3', '', 'Pre-booked priority slot'],
+      ['IM8', 'transfer', 'Phuket Airport <-> Hotel Private Van', 'Phuket', 'Thailand', 'THB', 1100, 1250, 1400, 'EP', 0, 0, 1, '', 0, '', 'V7', '', 'Up to 8 pax luggage van'],
+      ['IM9', 'transfer', 'Male Airport <-> Resort Speedboat Transfer', 'Male', 'Maldives', 'USD', 145, 145, 165, 'EP', 0, 0, 1, '', 0, '', 'V7', '', 'Round-trip shared speedboat per adult'],
+    ].forEach((r) => invIns.run(...r));
+
+    const vchIns = tx.prepare(
+      'INSERT INTO vouchers (id, booking_id, voucher_type, title, provider_name, confirmation_no, checkin_date, checkout_date, notes, shared_wa, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    [
+      ['VCH-1001', 'BK-1038', 'Hotel & Houseboat Voucher', 'Dal Lake Deluxe Houseboat + Gulmarg Stay (4 Pax)', 'Srinagar Houseboats Co.', 'CNF-KSH-8841', '2026-12-01', '2026-12-06', 'VIP heating enabled; Breakfast & Dinner included', 1, 'Arjun'],
+      ['VCH-1002', 'BK-1041', 'Volvo & Hotel Voucher', 'Delhi-Manali Volvo Seats 12A-D + Snow Peak Resort', 'Himalayan Volvo Coaches', 'CNF-MNL-4410', '2026-12-10', '2026-12-14', 'Reporting at Majnu Ka Tila 5:30 PM', 0, 'Arjun'],
+      ['VCH-1003', 'BK-1042', 'International Hotel & Sightseeing Voucher', 'Phuket + Krabi 5N Resort + Phi Phi Speedboat', 'Siam DMC Holidays', 'CNF-THA-9921', '2026-12-15', '2026-12-20', 'Airport pickup placard: Mr. Raghav Gupta', 1, 'Kiran'],
+    ].forEach((r) => vchIns.run(...r));
+
+    const b2bIns = tx.prepare(
+      'INSERT INTO b2b_agents (id, agency_name, contact_name, phone, email, city, gst_no, markup_pct, credit_limit, balance_due, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)'
+    );
+    [
+      ['B2B1', 'Deccan Trails B2B Partner', 'Praveen Kumar', '98491 22001', 'desk@deccantrails.example', 'Hyderabad', '36AAACD1234F1Z2', 8, 300000, 42000],
+      ['B2B2', 'Coastal Voyages Vijayawada', 'Anitha Rao', '98482 33002', 'bookings@coastalvoyages.example', 'Vijayawada', '37AAACC5678F1Z9', 10, 200000, 0],
+    ].forEach((r) => b2bIns.run(...r));
   });
 
   return true;

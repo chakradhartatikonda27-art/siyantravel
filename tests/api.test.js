@@ -87,7 +87,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v14/);
+    assert.match(sw.text, /yatralane-shell-v15/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -1318,5 +1318,182 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.ok(confLd.data.lead?.id);
     assert.equal(confLd.data.trip.lead_id, confLd.data.lead.id);
     assert.equal(confLd.data.quote.lead, confLd.data.lead.id);
+  });
+
+  it('supports helloGTX enterprise features end-to-end: round-robin, to-dos, visas, contracting, vouchers, PAN/TCS, aging, b2b, webhooks, checkout & customer portal', async () => {
+    const loginRes = await req('POST', '/api/auth/login', { email: 'owner@bluepeak.example', password: 'demo123' });
+    assert.equal(loginRes.status, 200);
+    const ownerTok = loginRes.data.token;
+
+    // 1. Public bootstrap strips private tokens/secrets while exposing safe CMS + FX + gateway
+    const pubBoot = await req('GET', '/api/public/bootstrap');
+    assert.equal(pubBoot.status, 200);
+    assert.equal(pubBoot.data.settings.integrations.whatsapp, undefined);
+    assert.equal(pubBoot.data.settings.integrations.meta, undefined);
+    assert.ok(pubBoot.data.settings.websiteCms.bannerOffer);
+    assert.ok(pubBoot.data.VISAS.length >= 4);
+
+    // 2. Integrations & CMS + Round-Robin Auto-Allocation
+    const integ = await req('PATCH', '/api/workspace/integrations', {
+      roundRobin: true,
+      fx: { USD: 85.0, THB: 2.5, INR: 1 },
+      whatsapp: { phoneId: '100998877', webhookSecret: 'sec-wa-1' },
+      meta: { verifyToken: 'sec-meta-1' },
+    }, ownerTok);
+    assert.equal(integ.status, 200);
+    assert.equal(integ.data.integrations.roundRobin, true);
+
+    const cms = await req('PATCH', '/api/workspace/cms', {
+      bannerOffer: 'Flash Winter Offer: 15% Off Kashmir & Manali',
+      trending: 'Kashmir, Maldives, Thailand',
+    }, ownerTok);
+    assert.equal(cms.status, 200);
+    assert.deepEqual(cms.data.websiteCms.trending, ['Kashmir', 'Maldives', 'Thailand']);
+
+    const l1 = await req('POST', '/api/leads', { name: 'RR Lead One', phone: '98480 55101', owner: 'Auto' }, ownerTok);
+    const l2 = await req('POST', '/api/leads', { name: 'RR Lead Two', phone: '98480 55102', owner: 'Auto' }, ownerTok);
+    assert.equal(l1.status, 201);
+    assert.equal(l2.status, 201);
+    assert.notEqual(l1.data.lead.owner, l2.data.lead.owner);
+
+    // 3. Webhooks: Meta Lead Ads, WhatsApp Bot & IVR
+    const metaChallenge = await req('GET', '/api/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token=sec-meta-1&hub.challenge=CHALLENGE_OK');
+    assert.equal(metaChallenge.status, 200);
+    assert.equal(metaChallenge.text, 'CHALLENGE_OK');
+
+    const metaPost = await req('POST', '/api/webhooks/meta-leads', {
+      name: 'Meta Ad Traveller',
+      phone: '98480 55103',
+      pkg: 'P2',
+      pax: 4,
+      channel: 'Instagram',
+    });
+    assert.equal(metaPost.status, 201);
+    assert.ok(metaPost.data.leadId);
+
+    const waBot = await req('POST', '/api/webhooks/whatsapp', {
+      name: 'Vamsi Krishna',
+      phone: '98480 12002',
+      text: '2',
+    });
+    assert.equal(waBot.status, 200);
+    assert.match(waBot.data.botReply, /Top Packages/);
+
+    const ivrLog = await req('POST', '/api/webhooks/ivr', {
+      phone: '98480 55103',
+      durationSec: 95,
+      agent: 'Kiran',
+      outcome: 'Connected',
+    });
+    assert.equal(ivrLog.status, 200);
+    assert.equal(ivrLog.data.leadId, metaPost.data.leadId);
+
+    // 4. Staff To-Do Task CRUD
+    const tdAdd = await req('POST', '/api/todos', { title: 'Follow up Meta Ad Lead', owner: 'Kiran', priority: 'High' }, ownerTok);
+    assert.equal(tdAdd.status, 201);
+    const tdDone = await req('PATCH', `/api/todos/${tdAdd.data.todo.id}`, { status: 'Done' }, ownerTok);
+    assert.equal(tdDone.status, 200);
+    assert.equal(tdDone.data.todo.status, 'Done');
+    const tdDel = await req('DELETE', `/api/todos/${tdAdd.data.todo.id}`, undefined, ownerTok);
+    assert.equal(tdDel.status, 200);
+
+    // 5. Visa Master CRUD
+    const vAdd = await req('POST', '/api/visas', {
+      country: 'Singapore',
+      visaType: '30-Day E-Visa',
+      processingDays: 4,
+      feeInr: 2500,
+      serviceFee: 1000,
+      checklist: ['Passport', 'Photo', 'Form 14A'],
+    }, ownerTok);
+    assert.equal(vAdd.status, 201);
+    assert.equal(vAdd.data.visa.checklist.length, 3);
+    const vDel = await req('DELETE', `/api/visas/${vAdd.data.visa.id}`, undefined, ownerTok);
+    assert.equal(vDel.status, 200);
+
+    // 6. B2B Sub-Agents + Multi-Currency Split-Stay Contracting Quote Builder
+    const b2bAdd = await req('POST', '/api/b2b-agents', { agencyName: 'Vizag Holidays B2B', contactName: 'Ramesh', phone: '98480 99004', markupPct: 10 }, ownerTok);
+    assert.equal(b2bAdd.status, 201);
+
+    const splitQuote = await req('POST', '/api/contracting/build-quote', {
+      items: [
+        { id: 'IM1', nights: 2, rooms: 1, rateTier: 'weekday', daysPrior: 35 },
+        { id: 'IM2', nights: 2, rooms: 1, rateTier: 'weekend', daysPrior: 35 },
+      ],
+      applyPromo: true,
+      b2bAgentId: b2bAdd.data.agent.id,
+    }, ownerTok);
+    assert.equal(splitQuote.status, 200);
+    assert.equal(splitQuote.data.lines.length, 2);
+    assert.equal(splitQuote.data.lines[0].promoPct, 10);
+    assert.equal(splitQuote.data.agentMarkupPct, 10);
+    assert.ok(splitQuote.data.finalInr > splitQuote.data.baseInr);
+
+    // 7. Vouchers + WhatsApp Delivery, PAN Verification + TCS & Debtors Aging
+    const vch = await req('POST', '/api/vouchers', {
+      bookingId: 'BK-1041',
+      title: 'Manali Volvo Confirmation Voucher',
+      providerName: 'Snow Peak Resort',
+      confirmationNo: 'CNF-MNL-777',
+    }, ownerTok);
+    assert.equal(vch.status, 201);
+
+    const vchWa = await req('POST', `/api/vouchers/${vch.data.voucher.id}/share-wa`, {}, ownerTok);
+    assert.equal(vchWa.status, 200);
+    assert.equal(vchWa.data.voucher.sharedWa, true);
+    assert.match(vchWa.data.waUrl, /api\.whatsapp\.com/);
+
+    const panBad = await req('POST', '/api/bookings/BK-1042/verify-pan', { pan: 'INVALID' }, ownerTok);
+    assert.equal(panBad.status, 400);
+    const panOk = await req('POST', '/api/bookings/BK-1042/verify-pan', { pan: 'ABCDE1234F', tcsRate: 5 }, ownerTok);
+    assert.equal(panOk.status, 200);
+    assert.equal(panOk.data.panOk, true);
+    assert.equal(panOk.data.tcsRate, 5);
+
+    const aging = await req('GET', '/api/finance/aging', undefined, ownerTok);
+    assert.equal(aging.status, 200);
+    assert.ok(aging.data.totalDue >= 0);
+    assert.ok(aging.data.totalTcs >= 9000);
+
+    // 8. Marketing Email Campaign & Dynamic Website Search
+    const emCamp = await req('POST', '/api/marketing/email-campaign', {
+      subject: 'Winter Kashmir Escape',
+      audience: 'All customers',
+      pkgId: 'P2',
+    }, ownerTok);
+    assert.equal(emCamp.status, 201);
+    assert.equal(emCamp.data.landingPath, '/#offer/p2');
+
+    const pkgFilter = await req('GET', '/api/public/packages?region=International&maxPrice=60000');
+    assert.equal(pkgFilter.status, 200);
+    assert.ok(pkgFilter.data.packages.every((p) => p.region === 'International' && p.price <= 60000));
+
+    // 9. Public Fixed Departure Buy Online Checkout + Customer Login Portal
+    const openDepPkg = (await req('GET', '/api/public/packages?region=Domestic')).data.packages.find((p) => p.departures.some((d) => d.seatsLeft >= 1));
+    const chk = await req('POST', '/api/public/checkout', {
+      name: 'Ananya Deshmukh',
+      phone: '98480 55199',
+      pkgId: openDepPkg ? openDepPkg.id : 'P1',
+      depId: openDepPkg ? openDepPkg.departures.find((d) => d.seatsLeft >= 1).id : '',
+      pax: 1,
+      mode: 'Razorpay / UPI',
+    });
+    assert.equal(chk.status, 201);
+    assert.ok(chk.data.bookingId.startsWith('BK-'));
+    assert.ok(chk.data.receiptNo.startsWith('RC-'));
+    assert.ok(chk.data.gatewayRef.startsWith('PG-'));
+    assert.ok(chk.data.voucherId.startsWith('VCH-'));
+
+    const cLoginBad = await req('POST', '/api/public/customer-login', { identifier: '98480 55199', pin: '0000' });
+    assert.equal(cLoginBad.status, 401);
+
+    const cLogin = await req('POST', '/api/public/customer-login', { identifier: '98480 55199', pin: '1234' });
+    assert.equal(cLogin.status, 200);
+    assert.ok(cLogin.data.token);
+
+    const portal = await req('GET', `/api/public/customer-portal?token=${encodeURIComponent(cLogin.data.token)}`);
+    assert.equal(portal.status, 200);
+    assert.ok(portal.data.bookings.some((b) => b.id === chk.data.bookingId));
+    assert.ok(portal.data.bookings.some((b) => (b.vouchers || []).some((v) => v.id === chk.data.voucherId)));
   });
 });

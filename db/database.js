@@ -38,6 +38,21 @@ export function getDb() {
   if (!wsCols.some((c) => c.name === 'season_json')) {
     _db.exec("ALTER TABLE workspace_settings ADD COLUMN season_json TEXT NOT NULL DEFAULT '{}';");
   }
+  if (!wsCols.some((c) => c.name === 'integrations_json')) {
+    _db.exec("ALTER TABLE workspace_settings ADD COLUMN integrations_json TEXT NOT NULL DEFAULT '{}';");
+  }
+  if (!wsCols.some((c) => c.name === 'website_cms_json')) {
+    _db.exec("ALTER TABLE workspace_settings ADD COLUMN website_cms_json TEXT NOT NULL DEFAULT '{}';");
+  }
+  const bkCols = _db.prepare("PRAGMA table_info('bookings')").all();
+  if (!bkCols.some((c) => c.name === 'pan_number')) {
+    _db.exec("ALTER TABLE bookings ADD COLUMN pan_number TEXT NOT NULL DEFAULT '';");
+    _db.exec('ALTER TABLE bookings ADD COLUMN pan_verified INTEGER NOT NULL DEFAULT 0;');
+    _db.exec('ALTER TABLE bookings ADD COLUMN tcs_rate REAL NOT NULL DEFAULT 0;');
+    _db.exec('ALTER TABLE bookings ADD COLUMN tcs_amt INTEGER NOT NULL DEFAULT 0;');
+    _db.exec("ALTER TABLE bookings ADD COLUMN payment_gateway_ref TEXT NOT NULL DEFAULT '';");
+    _db.exec("ALTER TABLE bookings ADD COLUMN payment_status TEXT NOT NULL DEFAULT '';");
+  }
   const qCols = _db.prepare("PRAGMA table_info('quotations')").all();
   if (!qCols.some((c) => c.name === 'sheet_json')) {
     _db.exec("ALTER TABLE quotations ADD COLUMN sheet_json TEXT NOT NULL DEFAULT '{}';");
