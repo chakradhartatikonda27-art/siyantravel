@@ -9,11 +9,15 @@ const ADD = [
   { k: 'din', n: 'Candlelight dinner', p: 3000 },
 ];
 
-function sanitizeAddObj(raw) {
+function sanitizeAddObj(raw, bodyPkgPrice) {
   const obj = raw && typeof raw === 'object' ? { ...raw } : {};
   const out = {};
   for (const a of ADD) {
     if (obj[a.k]) out[a.k] = true;
+  }
+  const rawOverride = bodyPkgPrice !== undefined ? bodyPkgPrice : obj.pkgPrice;
+  if (rawOverride !== undefined && rawOverride !== null && rawOverride !== '' && Number.isFinite(Number(rawOverride))) {
+    out.pkgPrice = Math.max(0, Math.round(Number(rawOverride)));
   }
   if (Array.isArray(obj.custom)) {
     const clean = [];
@@ -34,7 +38,8 @@ function sanitizeAddObj(raw) {
 }
 
 function computeQuoteTotal(pkgPrice, pax, addObj, disc, gst) {
-  const base = pkgPrice * pax;
+  const unitPkgPrice = addObj?.pkgPrice !== undefined && addObj?.pkgPrice !== null ? Math.max(0, Number(addObj.pkgPrice)) : pkgPrice;
+  const base = unitPkgPrice * pax;
   const presetTotal = ADD.filter((a) => addObj?.[a.k]).reduce((s, a) => s + a.p * (a.pp ? pax : 1), 0);
   const customTotal = (Array.isArray(addObj?.custom) ? addObj.custom : []).reduce(
     (s, c) => s + Math.max(0, Number(c.p) || 0) * (c.pp ? pax : Math.max(1, Number(c.qty) || 1)),
@@ -59,7 +64,7 @@ export function registerQuotationRoutes(router) {
       const pkgId = String(b.pkg || 'P1');
       const p = db.prepare('SELECT id, price FROM packages WHERE id = ?').get(pkgId);
       if (!p) throw new HttpError(404, 'Package not found');
-      const addObj = sanitizeAddObj(b.add);
+      const addObj = sanitizeAddObj(b.add, b.pkgPrice);
       const disc = Math.max(0, Number(b.disc) || 0);
       let gst = Number.isFinite(Number(b.gst)) ? Math.max(0, Number(b.gst)) : 5;
       const terms = String(b.terms || '30% advance to confirm, balance 7 days before travel.');
@@ -124,7 +129,7 @@ export function registerQuotationRoutes(router) {
       }
 
       return {
-        id, name, phone, pkg: pkgId, pax, date, add: addObj, disc, gst, terms, total,
+        id, name, phone, pkg: pkgId, pkgPrice: addObj.pkgPrice ?? p.price, pax, date, add: addObj, disc, gst, terms, total,
         status, v: version, d: TODAY, done: false, lead: leadId, sheet,
         tripId, locked: !!locked, verifiedBy: existing?.verified_by || null, approvedBy: existing?.approved_by || null,
       };

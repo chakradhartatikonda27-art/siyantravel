@@ -87,7 +87,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v16/);
+    assert.match(sw.text, /yatralane-shell-v17/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -1524,5 +1524,27 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal(pubCq.status, 200);
     assert.equal(pubCq.data.quote.add.custom.length, 2);
     assert.equal(pubCq.data.quote.total, 45990);
+
+    // 11. Custom / Negotiated Package Price override directly at Quotation level (e.g. 30k -> 25k)
+    const negQ = await req('POST', '/api/quotations', {
+      name: 'Ramesh Negotiated Quote',
+      phone: '98480 55177',
+      pkg: 'P1',
+      pax: 2,
+      date: '2026-12-26',
+      add: { pkgPrice: 25000 },
+      disc: 0,
+      gst: 5,
+      status: 'Sent',
+    }, ownerTok);
+    assert.equal(negQ.status, 201);
+    // 25000 * 2 = 50000 + 5% GST (2500) = 52500
+    assert.equal(negQ.data.quote.pkgPrice, 25000);
+    assert.equal(negQ.data.quote.total, 52500);
+    const pubNeg = await req('GET', `/api/public/quotations/${negQ.data.quote.id}`);
+    assert.equal(pubNeg.status, 200);
+    assert.equal(pubNeg.data.quote.add.pkgPrice, 25000);
+    assert.equal(pubNeg.data.quote.total, 52500);
+    assert.equal(pubNeg.data.pkg.price, 18500); // catalog price untouched
   });
 });
