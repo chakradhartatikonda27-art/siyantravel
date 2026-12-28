@@ -9,10 +9,38 @@ const ADD = [
   { k: 'din', n: 'Candlelight dinner', p: 3000 },
 ];
 
+function sanitizeAddObj(raw) {
+  const obj = raw && typeof raw === 'object' ? { ...raw } : {};
+  const out = {};
+  for (const a of ADD) {
+    if (obj[a.k]) out[a.k] = true;
+  }
+  if (Array.isArray(obj.custom)) {
+    const clean = [];
+    for (const item of obj.custom) {
+      const n = String(item?.n ?? item?.name ?? '').trim();
+      if (!n) continue;
+      clean.push({
+        id: String(item?.id || 'cs-' + (clean.length + 1)),
+        n,
+        p: Math.max(0, Number(item?.p ?? item?.price ?? 0) || 0),
+        pp: item?.pp ? 1 : 0,
+        qty: Math.max(1, Number(item?.qty ?? 1) || 1),
+      });
+    }
+    if (clean.length) out.custom = clean;
+  }
+  return out;
+}
+
 function computeQuoteTotal(pkgPrice, pax, addObj, disc, gst) {
   const base = pkgPrice * pax;
-  const adTotal = ADD.filter((a) => addObj?.[a.k]).reduce((s, a) => s + a.p * (a.pp ? pax : 1), 0);
-  const sub = base + adTotal;
+  const presetTotal = ADD.filter((a) => addObj?.[a.k]).reduce((s, a) => s + a.p * (a.pp ? pax : 1), 0);
+  const customTotal = (Array.isArray(addObj?.custom) ? addObj.custom : []).reduce(
+    (s, c) => s + Math.max(0, Number(c.p) || 0) * (c.pp ? pax : Math.max(1, Number(c.qty) || 1)),
+    0
+  );
+  const sub = base + presetTotal + customTotal;
   const d = Math.min(Number(disc) || 0, sub);
   const tax = ((sub - d) * (Number(gst) || 0)) / 100;
   return Math.round(sub - d + tax);
@@ -31,7 +59,7 @@ export function registerQuotationRoutes(router) {
       const pkgId = String(b.pkg || 'P1');
       const p = db.prepare('SELECT id, price FROM packages WHERE id = ?').get(pkgId);
       if (!p) throw new HttpError(404, 'Package not found');
-      const addObj = b.add && typeof b.add === 'object' ? b.add : {};
+      const addObj = sanitizeAddObj(b.add);
       const disc = Math.max(0, Number(b.disc) || 0);
       let gst = Number.isFinite(Number(b.gst)) ? Math.max(0, Number(b.gst)) : 5;
       const terms = String(b.terms || '30% advance to confirm, balance 7 days before travel.');

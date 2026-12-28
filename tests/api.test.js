@@ -87,7 +87,7 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
 
     const sw = await req('GET', '/sw.js');
     assert.equal(sw.status, 200);
-    assert.match(sw.text, /yatralane-shell-v15/);
+    assert.match(sw.text, /yatralane-shell-v16/);
 
     const icon = await req('GET', '/icons/icon-192.png');
     assert.equal(icon.status, 200);
@@ -1495,5 +1495,34 @@ describe('Yatralane Travel CRM Full-Stack Integration Tests', () => {
     assert.equal(portal.status, 200);
     assert.ok(portal.data.bookings.some((b) => b.id === chk.data.bookingId));
     assert.ok(portal.data.bookings.some((b) => (b.vouchers || []).some((v) => v.id === chk.data.voucherId)));
+
+    // 10. Custom Extra Services with custom names & pricing on Quotations (Ready Package + Public Quote)
+    const cq = await req('POST', '/api/quotations', {
+      name: 'Meera Custom Services',
+      phone: '98480 55188',
+      pkg: 'P1',
+      pax: 2,
+      date: '2026-12-25',
+      add: {
+        ins: true,
+        custom: [
+          { id: 'cs-1', n: 'Solang Snow Suit Rental', p: 1200, pp: 1, qty: 1 },
+          { id: 'cs-2', n: 'Private Bonfire & Guitar Night', p: 3500, pp: 0, qty: 1 },
+        ],
+      },
+      disc: 0,
+      gst: 5,
+      status: 'Sent',
+    }, ownerTok);
+    assert.equal(cq.status, 201);
+    // Base (18500*2=37000) + ins (450*2=900) + Solang Snow Suit (1200*2=2400) + Bonfire (3500) = 43800 + 5% GST (2190) = 45990
+    assert.equal(cq.data.quote.total, 45990);
+    assert.equal(cq.data.quote.add.custom.length, 2);
+    assert.equal(cq.data.quote.add.custom[0].n, 'Solang Snow Suit Rental');
+
+    const pubCq = await req('GET', `/api/public/quotations/${cq.data.quote.id}`);
+    assert.equal(pubCq.status, 200);
+    assert.equal(pubCq.data.quote.add.custom.length, 2);
+    assert.equal(pubCq.data.quote.total, 45990);
   });
 });
